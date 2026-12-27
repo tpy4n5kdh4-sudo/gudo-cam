@@ -679,6 +679,9 @@
     grid-template-columns: 1fr 1.4fr;
     gap: 8px;
   }
+  #btnSavePhoto {
+    font-size: 17px;
+  }
 
   /* Toast */
   .toast {
@@ -814,8 +817,8 @@
       <span id="expVal">0.0</span>
     </div>
     <div class="autosave-row">
-      <button type="button" class="autosave-btn active" id="btnAutoSave" role="switch" aria-checked="true" aria-label="자동 저장">
-        <span>자동 저장</span>
+      <button type="button" class="autosave-btn" id="btnAutoSave" role="switch" aria-checked="false" aria-label="파일 자동 저장">
+        <span>파일 자동 저장</span>
         <span class="autosave-switch" aria-hidden="true"></span>
       </button>
     </div>
@@ -844,13 +847,14 @@
     <img id="reviewImg" alt="촬영 결과">
   </div>
   <div class="review-dock">
-    <p class="review-hint" id="reviewHint">사진을 꾹 눌러 사진첩 저장 · iCloud 제외는 파일 앱 '나의 iPhone'</p>
+    <p class="review-hint" id="reviewHint">버튼 누른 뒤 '이미지 저장' 탭 · 또는 사진 꾹 누르기 (파일에만 저장하려면 '파일에 저장 → 나의 iPhone')</p>
     <div class="review-toggle">
       <button type="button" class="pill-btn" id="btnToggleBurn">원본 저장 중</button>
+      <button type="button" class="pill-btn" id="btnSaveFile">파일에 저장</button>
     </div>
     <div class="review-btns">
       <button type="button" class="cta cta-sub" id="btnRetake2">닫기</button>
-      <button type="button" class="cta" id="btnSavePhoto">사진 저장·공유</button>
+      <button type="button" class="cta" id="btnSavePhoto">사진첩에 저장</button>
     </div>
   </div>
 </div>
@@ -905,7 +909,7 @@
     levelOkLast: false,
     counting: false,
     burnLines: false,
-    autoSave: true,
+    autoSave: false,
     lastCleanBlob: null,
     lastCleanUrl: null,
     lastBurnBlob: null,
@@ -954,13 +958,14 @@
   var aiStatus = document.getElementById("aiStatus");
   var toastTimer = null;
 
-  var AUTO_SAVE_KEY = "gudo_auto_save_v1";
+  // v2 key: v1 users who had the old file auto-save ON start fresh with it OFF.
+  var AUTO_SAVE_KEY = "gudo_auto_save_v2";
   try {
     var savedAutoSave = localStorage.getItem(AUTO_SAVE_KEY);
-    if (savedAutoSave === "0") state.autoSave = false;
-    else if (savedAutoSave === "1") state.autoSave = true;
+    if (savedAutoSave === "1") state.autoSave = true;
+    else state.autoSave = false;
   } catch (e) {
-    // Private mode / storage blocked: keep default (ON)
+    // Private mode / storage blocked: keep default (OFF)
   }
 
   function toast(msg, ms) {
@@ -1004,6 +1009,24 @@
       a.click();
       document.body.removeChild(a);
       setTimeout(function () { URL.revokeObjectURL(url); }, 90000);
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  // Explicit <a download> helper (file app 'Downloads', not Photos).
+  function downloadFileUrl(url, fileName) {
+    try {
+      if (!url) return false;
+      var a = document.createElement("a");
+      a.href = url;
+      a.download = fileName;
+      a.rel = "noopener";
+      a.style.display = "none";
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
       return true;
     } catch (e) {
       return false;
@@ -1844,9 +1867,9 @@
     if (state.autoSave) {
       var autoSaved = autoSaveCanvas(clean);
       if (autoSaved) {
-        toast("자동 저장을 요청했어요 · 파일 앱 '다운로드' 확인 (iCloud 제외: 설정→Safari→다운로드→나의 iPhone)", 3600);
+        toast("파일 앱 '다운로드'로 요청했어요 · 사진첩엔 아래 버튼!", 3200);
       } else {
-        toast("자동 저장을 못 했어요 · 확인 화면에서 사진을 꾹 눌러 저장해 주세요", 3200);
+        toast("파일 자동 저장을 못 했어요 · 확인 화면에서 '사진첩에 저장'을 눌러 주세요", 3200);
       }
     }
 
@@ -1939,30 +1962,42 @@
     toast("수평계를 켰어요");
   }
 
+  function currentSaveFileName() {
+    return "gudo-" + state.guide + (state.burnLines ? "-grid" : "") + ".jpg";
+  }
+
+  // '사진첩에 저장': on iOS Safari this opens the share sheet, where the user taps '이미지 저장'.
+  // Without Web Share (desktop/Android other browsers), fall back to <a download>.
   async function saveCurrentPhoto() {
     var blob = state.burnLines ? state.lastBurnBlob : state.lastCleanBlob;
     var url = state.burnLines ? state.lastBurnUrl : state.lastCleanUrl;
     if (!blob) return;
-    var fileName = "gudo-" + state.guide + (state.burnLines ? "-grid" : "") + ".jpg";
-    if (navigator.canShare) {
+    var fileName = currentSaveFileName();
+    if (navigator.share && navigator.canShare) {
       try {
         var file = new File([blob], fileName, { type: "image/jpeg" });
         if (navigator.canShare({ files: [file] })) {
-          await navigator.share({ files: [file], title: "구도 카메라 사진" });
-          toast("공유 시트에서 '이미지 저장'을 눌러 주세요");
+          await navigator.share({ files: [file] });
+          toast("공유 창에서 '이미지 저장'을 누르면 사진첩에 저장돼요", 3200);
           return;
         }
       } catch (e) {
         if (e && e.name === "AbortError") return;
       }
     }
-    var a = document.createElement("a");
-    a.href = url;
-    a.download = fileName;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    toast("사진 저장을 시작했어요");
+    downloadFileUrl(url, fileName);
+    toast("사진을 꾹 눌러 '사진 앱에 저장'해 주세요", 3200);
+  }
+
+  // Small secondary action: save to the Files app ('Downloads') instead of Photos.
+  function saveCurrentPhotoToFile() {
+    var url = state.burnLines ? state.lastBurnUrl : state.lastCleanUrl;
+    if (!url) return;
+    if (downloadFileUrl(url, currentSaveFileName())) {
+      toast("파일 앱 '다운로드'로 저장했어요 · 사진첩은 '사진첩에 저장'", 3000);
+    } else {
+      toast("파일 저장을 못 했어요 · 사진을 꾹 눌러 '사진 앱에 저장'해 주세요", 3000);
+    }
   }
 
   // Wire events
@@ -2102,11 +2137,12 @@
     document.getElementById("reviewImg").src = state.burnLines ? state.lastBurnUrl : state.lastCleanUrl;
   });
   document.getElementById("btnSavePhoto").addEventListener("click", saveCurrentPhoto);
+  document.getElementById("btnSaveFile").addEventListener("click", saveCurrentPhotoToFile);
   document.getElementById("btnAutoSave").addEventListener("click", function () {
     state.autoSave = !state.autoSave;
     try { localStorage.setItem(AUTO_SAVE_KEY, state.autoSave ? "1" : "0"); } catch (e) {}
     applyAutoSaveUI();
-    toast(state.autoSave ? "자동 저장을 켰어요 · 찍으면 파일 앱 '다운로드'로 저장돼요" : "자동 저장을 껐어요 · 확인 화면에서 저장할 수 있어요");
+    toast(state.autoSave ? "파일 앱 '다운로드' 자동 저장을 켰어요 (사진첩은 확인 화면 버튼 사용)" : "파일 자동 저장을 껐어요 · 확인 화면에서 '사진첩에 저장'을 눌러요");
   });
 
   window.addEventListener("resize", layoutFrameAndOverlay);
