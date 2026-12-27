@@ -1,0 +1,1967 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="구도 카메라">
+<meta name="theme-color" content="#000000">
+<title>구도 카메라 · AI 실시간 구도 가이드</title>
+<style>
+  :root {
+    --bg: #000000;
+    --panel: rgba(18, 18, 22, 0.86);
+    --chip: rgba(255, 255, 255, 0.14);
+    --chip-active: #FACC15;
+    --chip-active-text: #111214;
+    --text: #FFFFFF;
+    --muted: rgba(255, 255, 255, 0.72);
+    --ok: #4ADE80;
+    --warn: #FACC15;
+    --line: rgba(255, 255, 255, 0.85);
+  }
+  * {
+    box-sizing: border-box;
+    -webkit-tap-highlight-color: transparent;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Pretendard", "Apple SD Gothic Neo", sans-serif;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .cam-app {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    background: #000;
+  }
+
+  /* Viewfinder area */
+  .vf {
+    position: relative;
+    flex: 1 1 auto;
+    min-height: 0;
+    width: 100%;
+    overflow: hidden;
+    background: #08090C;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  video#video {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    transform-origin: center center;
+    transition: transform 150ms ease-out, filter 120ms linear;
+  }
+  .demo-scene {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: none;
+  }
+  .demo-scene.show {
+    display: block;
+  }
+  .demo-img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    display: none;
+    background: #08090C;
+  }
+  .demo-img.show {
+    display: block;
+  }
+
+  /* Aspect crop matte + active frame */
+  .matte {
+    position: absolute;
+    background: rgba(0, 0, 0, 0.56);
+    pointer-events: none;
+    z-index: 4;
+  }
+  .frame-border {
+    position: absolute;
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.45);
+    pointer-events: none;
+    z-index: 6;
+    overflow: hidden;
+  }
+  svg#overlay {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 2;
+  }
+  canvas#aiCanvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 3;
+  }
+
+  /* Live level bar */
+  .level-wrap {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: 132px;
+    height: 28px;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 8;
+    pointer-events: none;
+  }
+  .level-wrap.show { display: flex; }
+  .level-line {
+    width: 100%;
+    height: 2px;
+    background: rgba(255, 255, 255, 0.72);
+    border-radius: 2px;
+    position: relative;
+    transform-origin: center;
+    transition: background 120ms ease-out;
+  }
+  .level-line::before, .level-line::after {
+    content: "";
+    position: absolute;
+    top: -5px;
+    width: 1.5px;
+    height: 12px;
+    background: inherit;
+  }
+  .level-line::before { left: 0; }
+  .level-line::after { right: 0; }
+  .level-wrap.level-ok .level-line {
+    background: var(--ok);
+    height: 2.5px;
+    box-shadow: 0 0 10px rgba(74, 222, 128, 0.7);
+  }
+  .level-deg {
+    position: absolute;
+    top: -22px;
+    font-size: 11px;
+    font-weight: 700;
+    color: #fff;
+    background: rgba(0, 0, 0, 0.56);
+    padding: 2px 7px;
+    border-radius: 999px;
+  }
+  .level-wrap.level-ok .level-deg {
+    color: #052e16;
+    background: var(--ok);
+  }
+
+  /* Flash & Countdown */
+  .flash {
+    position: absolute;
+    inset: 0;
+    background: #fff;
+    opacity: 0;
+    pointer-events: none;
+    z-index: 20;
+    transition: opacity 160ms ease-out;
+  }
+  .flash.on { opacity: 0.92; transition: none; }
+  .countdown {
+    position: absolute;
+    inset: 0;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    font-size: 92px;
+    font-weight: 800;
+    color: #fff;
+    text-shadow: 0 4px 24px rgba(0, 0, 0, 0.7);
+    z-index: 19;
+    pointer-events: none;
+  }
+  .countdown.show { display: flex; }
+
+  /* Top controls overlay */
+  .topbar {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 12;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: calc(10px + env(safe-area-inset-top)) 10px 8px;
+    background: linear-gradient(to bottom, rgba(0, 0, 0, 0.65), rgba(0, 0, 0, 0));
+  }
+  .top-group {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .pill-btn {
+    appearance: none;
+    border: 0;
+    background: rgba(0, 0, 0, 0.5);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    color: #fff;
+    font: inherit;
+    font-size: 12px;
+    font-weight: 700;
+    height: 34px;
+    padding: 0 10px;
+    border-radius: 999px;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: transform 110ms ease-out, background 120ms ease-out, color 120ms ease-out;
+  }
+  .pill-btn:active { transform: scale(0.95); }
+  .pill-btn.active {
+    background: var(--chip-active);
+    color: var(--chip-active-text);
+  }
+  .pill-btn.ai-on {
+    background: var(--ok);
+    color: #052e16;
+  }
+  .dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    display: inline-block;
+  }
+
+  /* Slim AI bar under topbar */
+  .ai-bar {
+    position: absolute;
+    top: calc(50px + env(safe-area-inset-top));
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 12;
+    display: none;
+    align-items: center;
+    gap: 4px;
+    padding: 4px;
+    border-radius: 999px;
+    background: rgba(11, 12, 15, 0.72);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14);
+    max-width: calc(100% - 20px);
+  }
+  .ai-bar.show { display: inline-flex; }
+  .ai-seg {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: rgba(255, 255, 255, 0.85);
+    font: inherit;
+    font-size: 11.5px;
+    font-weight: 700;
+    height: 28px;
+    padding: 0 10px;
+    border-radius: 999px;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .ai-seg.active {
+    background: rgba(255, 255, 255, 0.96);
+    color: #111214;
+  }
+  .ai-seg.auto-active {
+    background: var(--ok);
+    color: #052e16;
+  }
+  .ai-status {
+    font-size: 10.5px;
+    font-weight: 700;
+    color: rgba(255, 255, 255, 0.72);
+    padding: 0 8px 0 4px;
+    white-space: nowrap;
+  }
+
+  /* Live coaching hint + zoom pills inside viewfinder bottom */
+  .vf-bottom {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 10px;
+    z-index: 12;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    padding: 0 12px;
+    pointer-events: none;
+  }
+  .tip-banner {
+    position: relative;
+    overflow: hidden;
+    background: rgba(0, 0, 0, 0.62);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    color: #fff;
+    font-size: 13px;
+    font-weight: 700;
+    line-height: 1.35;
+    padding: 7px 14px;
+    border-radius: 999px;
+    max-width: calc(100% - 12px);
+    text-align: center;
+    word-break: keep-all;
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14);
+    transition: background 140ms ease-out, color 140ms ease-out, box-shadow 140ms ease-out;
+  }
+  .tip-banner.state-warn {
+    box-shadow: 0 0 0 1.5px rgba(250, 204, 21, 0.85);
+    color: #FEF08A;
+  }
+  .tip-banner.state-ok {
+    background: rgba(74, 222, 128, 0.94);
+    color: #052e16;
+    box-shadow: 0 0 16px rgba(74, 222, 128, 0.55);
+  }
+  .tip-progress {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    height: 3px;
+    width: 0%;
+    background: #052e16;
+    opacity: 0.45;
+    transition: width 80ms linear;
+  }
+
+  .zoom-row {
+    display: flex;
+    gap: 6px;
+    background: rgba(0, 0, 0, 0.48);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    padding: 4px;
+    border-radius: 999px;
+    pointer-events: auto;
+  }
+  .zoom-btn {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: #fff;
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 700;
+    min-width: 40px;
+    height: 32px;
+    border-radius: 999px;
+    cursor: pointer;
+  }
+  .zoom-btn.active {
+    background: var(--chip-active);
+    color: var(--chip-active-text);
+  }
+
+  /* Bottom dock */
+  .dock {
+    flex: 0 0 auto;
+    background: #0B0C0F;
+    padding: 10px 12px calc(12px + env(safe-area-inset-bottom));
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    z-index: 15;
+  }
+  .strip {
+    display: flex;
+    gap: 7px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    padding: 0 2px;
+  }
+  .strip::-webkit-scrollbar { display: none; }
+  .g-chip {
+    appearance: none;
+    border: 0;
+    background: var(--chip);
+    color: #fff;
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    height: 38px;
+    padding: 0 13px;
+    border-radius: 999px;
+    white-space: nowrap;
+    flex-shrink: 0;
+    cursor: pointer;
+    transition: transform 110ms ease-out, background 120ms ease-out;
+  }
+  .g-chip:active { transform: scale(0.95); }
+  .g-chip.active {
+    background: var(--chip-active);
+    color: var(--chip-active-text);
+  }
+
+  .exp-row {
+    display: none;
+    align-items: center;
+    gap: 10px;
+    padding: 0 4px;
+    font-size: 12.5px;
+    color: var(--muted);
+  }
+  .exp-row.show { display: flex; }
+  .exp-row input[type="range"] {
+    flex: 1;
+    accent-color: #FACC15;
+    height: 28px;
+  }
+
+  .shutter-row {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    padding: 2px 8px 0;
+  }
+  .side-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .side-actions.right { justify-content: flex-end; }
+  .round-btn {
+    appearance: none;
+    border: 0;
+    width: 48px;
+    height: 48px;
+    border-radius: 50%;
+    background: var(--chip);
+    color: #fff;
+    font: inherit;
+    font-size: 12px;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    overflow: hidden;
+    padding: 0;
+    transition: transform 110ms ease-out;
+  }
+  .round-btn:active { transform: scale(0.93); }
+  .round-btn img { width: 100%; height: 100%; object-fit: cover; }
+
+  .shutter {
+    appearance: none;
+    border: 4px solid #fff;
+    background: transparent;
+    width: 74px;
+    height: 74px;
+    border-radius: 50%;
+    padding: 4px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: transform 100ms ease-out, border-color 140ms ease-out;
+  }
+  .shutter.ready { border-color: var(--ok); }
+  .shutter:active { transform: scale(0.92); }
+  .shutter-inner {
+    width: 100%;
+    height: 100%;
+    border-radius: 50%;
+    background: #fff;
+    transition: background 140ms ease-out;
+  }
+  .shutter.ready .shutter-inner { background: var(--ok); }
+
+  /* Notice overlay when camera cannot start */
+  .notice {
+    position: absolute;
+    inset: 0;
+    z-index: 16;
+    background: rgba(8, 9, 12, 0.88);
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    padding: 24px;
+    gap: 12px;
+  }
+  .notice.show { display: flex; }
+  .notice h2 {
+    margin: 0;
+    font-size: 20px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+  }
+  .notice p {
+    margin: 0;
+    font-size: 14px;
+    line-height: 1.5;
+    color: var(--muted);
+    max-width: 320px;
+    word-break: keep-all;
+  }
+  .notice-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: 100%;
+    max-width: 280px;
+    margin-top: 6px;
+  }
+  .cta {
+    appearance: none;
+    border: 0;
+    height: 48px;
+    border-radius: 14px;
+    font: inherit;
+    font-size: 15px;
+    font-weight: 700;
+    cursor: pointer;
+    background: #FACC15;
+    color: #111214;
+  }
+  .cta-sub {
+    background: rgba(255, 255, 255, 0.14);
+    color: #fff;
+  }
+
+  /* Review modal after shutter */
+  .review {
+    position: fixed;
+    inset: 0;
+    z-index: 30;
+    background: #000;
+    display: none;
+    flex-direction: column;
+  }
+  .review.show { display: flex; }
+  .review-top {
+    padding: calc(12px + env(safe-area-inset-top)) 14px 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 15px;
+    font-weight: 700;
+  }
+  .review-stage {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 8px 12px;
+  }
+  .review-stage img {
+    max-width: 100%;
+    max-height: 100%;
+    border-radius: 12px;
+    object-fit: contain;
+  }
+  .review-dock {
+    padding: 10px 14px calc(16px + env(safe-area-inset-bottom));
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    background: #0B0C0F;
+  }
+  .review-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    font-size: 13.5px;
+    color: var(--muted);
+  }
+  .review-btns {
+    display: grid;
+    grid-template-columns: 1fr 1.4fr;
+    gap: 8px;
+  }
+
+  /* Toast */
+  .toast {
+    position: fixed;
+    left: 50%;
+    top: calc(96px + env(safe-area-inset-top));
+    transform: translate(-50%, -8px);
+    background: rgba(255, 255, 255, 0.94);
+    color: #111214;
+    font-size: 12.5px;
+    font-weight: 700;
+    padding: 7px 13px;
+    border-radius: 999px;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 150ms ease-out, transform 150ms ease-out;
+    z-index: 40;
+    white-space: nowrap;
+  }
+  .toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+  .hidden-file {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+    pointer-events: none;
+  }
+</style>
+</head>
+<body>
+<div class="cam-app">
+  <div class="vf" id="vf">
+    <video id="video" playsinline autoplay muted></video>
+    <svg id="demoScene" class="demo-scene" viewBox="0 0 360 480" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+      <defs>
+        <linearGradient id="dSky" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#1E293B"/>
+          <stop offset="58%" stop-color="#475569"/>
+          <stop offset="100%" stop-color="#94A3B8"/>
+        </linearGradient>
+      </defs>
+      <rect width="360" height="480" fill="url(#dSky)"/>
+      <circle cx="268" cy="112" r="28" fill="#FDE68A" fill-opacity="0.72"/>
+      <path d="M0 304 Q90 250 185 294 T360 274 L360 480 L0 480 Z" fill="#1E293B"/>
+      <rect y="330" width="360" height="150" fill="#0F172A"/>
+      <circle cx="236" cy="182" r="20" fill="#020617" fill-opacity="0.78"/>
+      <path d="M206 232 C206 212 266 212 266 232 L258 328 L214 328 Z" fill="#020617" fill-opacity="0.78"/>
+      <rect x="218" y="324" width="15" height="104" rx="7" fill="#020617" fill-opacity="0.78"/>
+      <rect x="240" y="324" width="15" height="104" rx="7" fill="#020617" fill-opacity="0.78"/>
+    </svg>
+    <img id="demoImg" class="demo-img" alt="불러온 사진">
+
+    <!-- Aspect crop matte -->
+    <div id="mTop" class="matte"></div>
+    <div id="mBot" class="matte"></div>
+    <div id="mLeft" class="matte"></div>
+    <div id="mRight" class="matte"></div>
+    <div id="frameBorder" class="frame-border">
+      <svg id="overlay" preserveAspectRatio="none" aria-hidden="true"></svg>
+      <canvas id="aiCanvas"></canvas>
+    </div>
+
+    <div id="levelWrap" class="level-wrap">
+      <span id="levelDeg" class="level-deg">0.0°</span>
+      <div id="levelLine" class="level-line"></div>
+    </div>
+
+    <div id="countdown" class="countdown">3</div>
+    <div id="flash" class="flash"></div>
+
+    <!-- Top controls -->
+    <div class="topbar">
+      <div class="top-group">
+        <button type="button" class="pill-btn" id="btnRatio">3:4</button>
+        <button type="button" class="pill-btn" id="btnAI">AI 끔</button>
+        <button type="button" class="pill-btn" id="btnTimer">0초</button>
+      </div>
+      <div class="top-group">
+        <button type="button" class="pill-btn" id="btnLevel">수평</button>
+        <button type="button" class="pill-btn" id="btnExp">☀︎</button>
+        <button type="button" class="pill-btn" id="btnColor" aria-label="선 색깔">
+          <span class="dot" id="colorDot" style="background:#FFFFFF;"></span>
+        </button>
+      </div>
+    </div>
+
+    <!-- AI sub controls -->
+    <div class="ai-bar" id="aiBar">
+      <button type="button" class="ai-seg active" data-aimode="face">얼굴</button>
+      <button type="button" class="ai-seg" data-aimode="pose">전신</button>
+      <button type="button" class="ai-seg" id="btnAutoShot">자동 찰칵</button>
+      <span class="ai-status" id="aiStatus">준비 중</span>
+    </div>
+
+    <!-- Bottom overlay: coaching hint + zoom -->
+    <div class="vf-bottom">
+      <div id="tipBanner" class="tip-banner">
+        <span id="tipText">눈이나 핵심 사물을 4개 교차점에 맞춰 보세요</span>
+        <span id="tipProgress" class="tip-progress"></span>
+      </div>
+      <div class="zoom-row" id="zoomRow">
+        <button type="button" class="zoom-btn active" data-zoom="1">1x</button>
+        <button type="button" class="zoom-btn" data-zoom="1.5">1.5x</button>
+        <button type="button" class="zoom-btn" data-zoom="2">2x</button>
+        <button type="button" class="zoom-btn" data-zoom="3">3x</button>
+      </div>
+    </div>
+
+    <!-- Camera error / permission notice -->
+    <div class="notice" id="notice">
+      <h2 id="noticeTitle">카메라 권한을 열어 주세요</h2>
+      <p id="noticeDesc">아이폰 Safari에서 실시간 카메라와 AI 코칭을 쓰려면 <strong>HTTPS 주소</strong>에서 열어야 해요.</p>
+      <div class="notice-actions">
+        <button type="button" class="cta" id="btnStartCam">카메라 다시 켜기</button>
+        <button type="button" class="cta cta-sub" id="btnPickFallback">앨범에서 사진 불러오기</button>
+        <button type="button" class="cta cta-sub" id="btnDemoMode">예시 화면으로 미리 써 보기</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Bottom dock -->
+  <div class="dock">
+    <div class="strip" id="guideStrip"></div>
+    <div class="exp-row" id="expRow">
+      <span>☀︎ 밝기</span>
+      <input id="expSlider" type="range" min="-0.5" max="0.5" step="0.05" value="0">
+      <span id="expVal">0.0</span>
+    </div>
+    <div class="shutter-row">
+      <div class="side-actions">
+        <button type="button" class="round-btn" id="btnAlbum" aria-label="사진 불러오기">앨범</button>
+      </div>
+      <button type="button" class="shutter" id="btnShutter" aria-label="촬영">
+        <span class="shutter-inner"></span>
+      </button>
+      <div class="side-actions right">
+        <button type="button" class="round-btn" id="btnFlip" aria-label="카메라 전환">전환</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Review screen -->
+<div class="review" id="review">
+  <div class="review-top">
+    <button type="button" class="pill-btn" id="btnRetake">다시 찍기</button>
+    <span>방금 찍은 사진</span>
+    <span style="width:68px;"></span>
+  </div>
+  <div class="review-stage">
+    <img id="reviewImg" alt="촬영 결과">
+  </div>
+  <div class="review-dock">
+    <div class="review-toggle">
+      <button type="button" class="pill-btn" id="btnToggleBurn">원본 저장 중</button>
+    </div>
+    <div class="review-btns">
+      <button type="button" class="cta cta-sub" id="btnRetake2">닫기</button>
+      <button type="button" class="cta" id="btnSavePhoto">사진 저장·공유</button>
+    </div>
+  </div>
+</div>
+
+<input id="albumInput" class="hidden-file" type="file" accept="image/*">
+<div class="toast" id="toast"></div>
+
+<script>
+(function () {
+  "use strict";
+
+  // Official Google MediaPipe Tasks Vision v1.5.0 CDN & models (on-device only, no image upload)
+  var MP_BUNDLE_URL = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/vision_bundle.mjs";
+  var MP_WASM_URL = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/wasm";
+  var FACE_MODEL_URL = "https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite";
+  var POSE_MODEL_URL = "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task";
+
+  var GUIDES = [
+    { id: "thirds", name: "3분할", tip: "눈이나 핵심 사물을 4개 교차점에 맞춰 보세요" },
+    { id: "fullbody", name: "전신 비율", tip: "발끝은 아래 굵은 선에, 머리 위는 14% 여백 남기기" },
+    { id: "food45", name: "음식 45°", tip: "메인 접시를 아래 타원에 두고 위쪽에 음료 여백 남기기" },
+    { id: "horizon", name: "수평·중심", tip: "수평선·탁자 끝을 선에 맞추고 기울기 0°로 맞추기" },
+    { id: "diagonal", name: "대각선", tip: "길·난간·젓가락이 모서리로 흘러가게 잡기" },
+    { id: "golden", name: "황금비율", tip: "안쪽 교차점에 주인공을 모아 차분하게 담기" },
+    { id: "off", name: "선 끄기", tip: "구도선 없이 깔끔하게 찍기" }
+  ];
+
+  var RATIOS = ["3:4", "4:3", "1:1", "9:16", "full"];
+  var RATIO_LABEL = { "3:4": "3:4", "4:3": "4:3", "1:1": "1:1", "9:16": "9:16", "full": "전체" };
+  var TIMERS = [0, 3, 10];
+  var COLORS = [
+    { id: "white", hex: "#FFFFFF", rgba: "rgba(255,255,255,0.88)" },
+    { id: "gold", hex: "#FACC15", rgba: "rgba(250,204,21,0.95)" },
+    { id: "cyan", hex: "#38BDF8", rgba: "rgba(56,189,248,0.95)" }
+  ];
+
+  var state = {
+    guide: "thirds",
+    colorIdx: 0,
+    ratioIdx: 0,
+    timerIdx: 0,
+    zoom: 1,
+    exposure: 0,
+    facing: "environment",
+    stream: null,
+    trackZoomSupported: false,
+    camReady: false,
+    demoMode: false,
+    loadedImg: null,
+    levelOn: false,
+    levelAngle: 0,
+    levelOkLast: false,
+    counting: false,
+    burnLines: false,
+    lastCleanBlob: null,
+    lastCleanUrl: null,
+    lastBurnBlob: null,
+    lastBurnUrl: null,
+    // AI coaching state
+    aiOn: false,
+    aiMode: "face", // "face" | "pose"
+    aiAutoShot: false,
+    aiLoading: false,
+    aiBusy: false,
+    aiDelegate: "",
+    aiLoopId: 0,
+    lastInferMs: 0,
+    lastVideoTime: -1,
+    lastTsMs: 0,
+    aiOkLast: false,
+    aiOkSinceMs: 0,
+    autoCooldownUntilMs: 0,
+    mpMod: null,
+    visionTasks: null,
+    faceDetector: null,
+    faceRunMode: null,
+    poseLandmarker: null,
+    poseRunMode: null,
+    lastResult: null
+  };
+
+  var video = document.getElementById("video");
+  var vf = document.getElementById("vf");
+  var overlay = document.getElementById("overlay");
+  var aiCanvas = document.getElementById("aiCanvas");
+  var aiCtx = aiCanvas.getContext("2d");
+  var frameBorder = document.getElementById("frameBorder");
+  var mTop = document.getElementById("mTop");
+  var mBot = document.getElementById("mBot");
+  var mLeft = document.getElementById("mLeft");
+  var mRight = document.getElementById("mRight");
+  var demoScene = document.getElementById("demoScene");
+  var demoImg = document.getElementById("demoImg");
+  var notice = document.getElementById("notice");
+  var tipBanner = document.getElementById("tipBanner");
+  var tipText = document.getElementById("tipText");
+  var tipProgress = document.getElementById("tipProgress");
+  var btnShutter = document.getElementById("btnShutter");
+  var aiBar = document.getElementById("aiBar");
+  var aiStatus = document.getElementById("aiStatus");
+  var toastTimer = null;
+
+  function toast(msg) {
+    var el = document.getElementById("toast");
+    el.textContent = msg;
+    el.classList.add("show");
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.classList.remove("show"); }, 1900);
+  }
+
+  function currentColor() {
+    return COLORS[state.colorIdx];
+  }
+
+  function getActiveFrameRect() {
+    var vw = vf.clientWidth || 360;
+    var vh = vf.clientHeight || 480;
+    var rName = RATIOS[state.ratioIdx];
+    if (rName === "full") {
+      return { left: 0, top: 0, width: vw, height: vh };
+    }
+    var parts = rName.split(":");
+    var target = Number(parts[0]) / Number(parts[1]);
+    var cur = vw / vh;
+    var rw = vw, rh = vh, left = 0, top = 0;
+    if (cur > target) {
+      rw = vh * target;
+      left = (vw - rw) / 2;
+    } else {
+      rh = vw / target;
+      top = (vh - rh) / 2;
+    }
+    return { left: Math.round(left), top: Math.round(top), width: Math.round(rw), height: Math.round(rh) };
+  }
+
+  function setTip(text, level, progressPct) {
+    tipText.textContent = text;
+    tipBanner.classList.toggle("state-warn", level === "warn");
+    tipBanner.classList.toggle("state-ok", level === "ok");
+    btnShutter.classList.toggle("ready", level === "ok");
+    tipProgress.style.width = progressPct ? Math.max(0, Math.min(100, progressPct)) + "%" : "0%";
+  }
+
+  function resetDefaultTip() {
+    var info = GUIDES.find(function (x) { return x.id === state.guide; }) || GUIDES[0];
+    setTip(info.tip, "idle", 0);
+  }
+
+  function clearAiCanvas() {
+    aiCtx.clearRect(0, 0, aiCanvas.width, aiCanvas.height);
+  }
+
+  function layoutFrameAndOverlay() {
+    var vw = vf.clientWidth || 360;
+    var vh = vf.clientHeight || 480;
+    var r = getActiveFrameRect();
+
+    mTop.style.left = "0px"; mTop.style.top = "0px"; mTop.style.width = vw + "px"; mTop.style.height = r.top + "px";
+    mBot.style.left = "0px"; mBot.style.top = (r.top + r.height) + "px"; mBot.style.width = vw + "px"; mBot.style.height = Math.max(0, vh - r.top - r.height) + "px";
+    mLeft.style.left = "0px"; mLeft.style.top = r.top + "px"; mLeft.style.width = r.left + "px"; mLeft.style.height = r.height + "px";
+    mRight.style.left = (r.left + r.width) + "px"; mRight.style.top = r.top + "px"; mRight.style.width = Math.max(0, vw - r.left - r.width) + "px"; mRight.style.height = r.height + "px";
+
+    frameBorder.style.left = r.left + "px";
+    frameBorder.style.top = r.top + "px";
+    frameBorder.style.width = r.width + "px";
+    frameBorder.style.height = r.height + "px";
+    frameBorder.style.position = "absolute";
+
+    var dpr = Math.min(window.devicePixelRatio || 1, 2);
+    aiCanvas.width = Math.max(1, Math.round(r.width * dpr));
+    aiCanvas.height = Math.max(1, Math.round(r.height * dpr));
+    aiCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    drawSvgOverlay(r.width, r.height);
+    if (state.aiOn && state.loadedImg && state.lastResult) {
+      renderAiResult(state.lastResult, state.loadedImg.naturalWidth, state.loadedImg.naturalHeight, false);
+    }
+  }
+
+  function drawSvgOverlay(w, h) {
+    overlay.setAttribute("viewBox", "0 0 " + w + " " + h);
+    if (state.guide === "off") {
+      overlay.innerHTML = "";
+      return;
+    }
+    var stroke = currentColor().rgba;
+    var soft = stroke.replace(/0\.\d+\)$/, "0.45)");
+    var lw = Math.max(1.2, Math.min(w, h) * 0.004);
+    var dotR = Math.max(3.5, Math.min(w, h) * 0.013);
+    var s = "";
+
+    if (state.guide === "thirds") {
+      var x1 = w / 3, x2 = (w * 2) / 3, y1 = h / 3, y2 = (h * 2) / 3;
+      s += '<line x1="' + x1 + '" y1="0" x2="' + x1 + '" y2="' + h + '" stroke="' + stroke + '" stroke-width="' + lw + '"/>';
+      s += '<line x1="' + x2 + '" y1="0" x2="' + x2 + '" y2="' + h + '" stroke="' + stroke + '" stroke-width="' + lw + '"/>';
+      s += '<line x1="0" y1="' + y1 + '" x2="' + w + '" y2="' + y1 + '" stroke="' + stroke + '" stroke-width="' + lw + '"/>';
+      s += '<line x1="0" y1="' + y2 + '" x2="' + w + '" y2="' + y2 + '" stroke="' + stroke + '" stroke-width="' + lw + '"/>';
+      [[x1, y1], [x2, y1], [x1, y2], [x2, y2]].forEach(function (p) {
+        s += '<circle cx="' + p[0] + '" cy="' + p[1] + '" r="' + dotR + '" fill="' + stroke + '"/>';
+      });
+    } else if (state.guide === "fullbody") {
+      var head = h * 0.14, eyes = h * 0.30, feet = h * 0.92;
+      s += '<line x1="' + (w / 2) + '" y1="0" x2="' + (w / 2) + '" y2="' + h + '" stroke="' + soft + '" stroke-width="' + lw + '" stroke-dasharray="6 6"/>';
+      s += '<line x1="0" y1="' + head + '" x2="' + w + '" y2="' + head + '" stroke="' + stroke + '" stroke-width="' + lw + '" stroke-dasharray="7 5"/>';
+      s += '<line x1="0" y1="' + eyes + '" x2="' + w + '" y2="' + eyes + '" stroke="' + soft + '" stroke-width="' + lw + '"/>';
+      s += '<line x1="0" y1="' + feet + '" x2="' + w + '" y2="' + feet + '" stroke="' + stroke + '" stroke-width="' + (lw * 1.5) + '"/>';
+      s += '<rect x="' + (w * 0.28) + '" y="' + head + '" width="' + (w * 0.44) + '" height="' + (feet - head) + '" rx="14" fill="none" stroke="' + soft + '" stroke-width="' + lw + '"/>';
+      s += '<text x="12" y="' + (head - 6) + '" fill="' + stroke + '" font-size="12" font-weight="700">머리 위 여백</text>';
+      s += '<text x="12" y="' + (feet - 7) + '" fill="' + stroke + '" font-size="12" font-weight="700">발끝 맞춤</text>';
+    } else if (state.guide === "food45") {
+      s += '<line x1="0" y1="' + (h / 3) + '" x2="' + w + '" y2="' + (h / 3) + '" stroke="' + soft + '" stroke-width="' + lw + '" stroke-dasharray="6 6"/>';
+      s += '<line x1="' + (w / 3) + '" y1="0" x2="' + (w / 3) + '" y2="' + h + '" stroke="' + soft + '" stroke-width="' + lw + '"/>';
+      s += '<line x1="' + ((w * 2) / 3) + '" y1="0" x2="' + ((w * 2) / 3) + '" y2="' + h + '" stroke="' + soft + '" stroke-width="' + lw + '"/>';
+      s += '<ellipse cx="' + (w / 2) + '" cy="' + (h * 0.62) + '" rx="' + (w * 0.30) + '" ry="' + (h * 0.17) + '" fill="none" stroke="' + stroke + '" stroke-width="' + (lw * 1.4) + '"/>';
+      s += '<circle cx="' + (w * 0.28) + '" cy="' + (h * 0.27) + '" r="' + (w * 0.10) + '" fill="none" stroke="' + soft + '" stroke-width="' + lw + '" stroke-dasharray="5 5"/>';
+      s += '<text x="' + (w / 2) + '" y="' + (h * 0.62 + 5) + '" text-anchor="middle" fill="' + stroke + '" font-size="12.5" font-weight="700">메인 접시</text>';
+    } else if (state.guide === "horizon") {
+      s += '<line x1="' + (w / 2) + '" y1="0" x2="' + (w / 2) + '" y2="' + h + '" stroke="' + stroke + '" stroke-width="' + lw + '" stroke-dasharray="7 6"/>';
+      s += '<line x1="0" y1="' + (h / 2) + '" x2="' + w + '" y2="' + (h / 2) + '" stroke="' + stroke + '" stroke-width="' + (lw * 1.25) + '"/>';
+      s += '<line x1="0" y1="' + (h / 3) + '" x2="' + w + '" y2="' + (h / 3) + '" stroke="' + soft + '" stroke-width="' + lw + '"/>';
+      s += '<line x1="0" y1="' + ((h * 2) / 3) + '" x2="' + w + '" y2="' + ((h * 2) / 3) + '" stroke="' + soft + '" stroke-width="' + lw + '"/>';
+      s += '<circle cx="' + (w / 2) + '" cy="' + (h / 2) + '" r="' + (dotR * 1.7) + '" fill="none" stroke="' + stroke + '" stroke-width="' + lw + '"/>';
+    } else if (state.guide === "diagonal") {
+      s += '<line x1="0" y1="0" x2="' + w + '" y2="' + h + '" stroke="' + stroke + '" stroke-width="' + lw + '"/>';
+      s += '<line x1="' + w + '" y1="0" x2="0" y2="' + h + '" stroke="' + stroke + '" stroke-width="' + lw + '"/>';
+      s += '<polygon points="' + (w / 2) + ',' + (h * 0.16) + ' ' + (w * 0.12) + ',' + (h * 0.88) + ' ' + (w * 0.88) + ',' + (h * 0.88) + '" fill="none" stroke="' + soft + '" stroke-width="' + lw + '" stroke-dasharray="7 6"/>';
+    } else if (state.guide === "golden") {
+      var gx1 = w * 0.382, gx2 = w * 0.618, gy1 = h * 0.382, gy2 = h * 0.618;
+      s += '<line x1="' + gx1 + '" y1="0" x2="' + gx1 + '" y2="' + h + '" stroke="' + stroke + '" stroke-width="' + lw + '"/>';
+      s += '<line x1="' + gx2 + '" y1="0" x2="' + gx2 + '" y2="' + h + '" stroke="' + stroke + '" stroke-width="' + lw + '"/>';
+      s += '<line x1="0" y1="' + gy1 + '" x2="' + w + '" y2="' + gy1 + '" stroke="' + stroke + '" stroke-width="' + lw + '"/>';
+      s += '<line x1="0" y1="' + gy2 + '" x2="' + w + '" y2="' + gy2 + '" stroke="' + stroke + '" stroke-width="' + lw + '"/>';
+      [[gx1, gy1], [gx2, gy1], [gx1, gy2], [gx2, gy2]].forEach(function (p) {
+        s += '<circle cx="' + p[0] + '" cy="' + p[1] + '" r="' + dotR + '" fill="' + stroke + '"/>';
+      });
+    }
+    overlay.innerHTML = s;
+  }
+
+  function renderGuideStrip() {
+    var strip = document.getElementById("guideStrip");
+    strip.innerHTML = GUIDES.map(function (g) {
+      return '<button type="button" class="g-chip' + (state.guide === g.id ? " active" : "") + '" data-guide="' + g.id + '">' + g.name + '</button>';
+    }).join("");
+    if (!state.aiOn) resetDefaultTip();
+  }
+
+  function applyVideoTransform() {
+    var mirror = state.facing === "user" ? -1 : 1;
+    var scale = state.trackZoomSupported ? 1 : state.zoom;
+    video.style.transform = "scale(" + (mirror * scale) + ", " + scale + ")";
+    var b = 1 + state.exposure * 0.65;
+    video.style.filter = "brightness(" + b.toFixed(2) + ")";
+    demoImg.style.filter = video.style.filter;
+  }
+
+  async function applyZoom(z) {
+    state.zoom = z;
+    document.querySelectorAll(".zoom-btn").forEach(function (b) {
+      b.classList.toggle("active", Number(b.getAttribute("data-zoom")) === z);
+    });
+    if (state.stream) {
+      var track = state.stream.getVideoTracks()[0];
+      if (track && track.getCapabilities) {
+        var caps = track.getCapabilities();
+        if (caps.zoom) {
+          var target = Math.max(caps.zoom.min, Math.min(caps.zoom.max, z));
+          try {
+            await track.applyConstraints({ advanced: [{ zoom: target }] });
+            state.trackZoomSupported = true;
+          } catch (e) {
+            state.trackZoomSupported = false;
+          }
+        }
+      }
+    }
+    applyVideoTransform();
+  }
+
+  function stopStream() {
+    if (state.stream) {
+      state.stream.getTracks().forEach(function (t) { t.stop(); });
+      state.stream = null;
+    }
+    state.camReady = false;
+    state.trackZoomSupported = false;
+    state.lastVideoTime = -1;
+  }
+
+  async function startCamera() {
+    stopStream();
+    state.demoMode = false;
+    state.loadedImg = null;
+    state.lastResult = null;
+    clearAiCanvas();
+    demoScene.classList.remove("show");
+    demoImg.classList.remove("show");
+
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      document.getElementById("noticeTitle").textContent = "HTTPS 주소에서 열어 주세요";
+      document.getElementById("noticeDesc").innerHTML = "아이폰 Safari에서 실시간 카메라와 AI 코칭을 쓰려면 <strong>HTTPS 주소</strong>에서 열어야 해요. 지금은 예시 화면이나 앨범 사진으로 미리 써 볼 수 있어요.";
+      notice.classList.add("show");
+      return;
+    }
+    try {
+      var stream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: {
+          facingMode: { ideal: state.facing },
+          width: { ideal: 1280 },
+          height: { ideal: 960 }
+        }
+      });
+      state.stream = stream;
+      video.srcObject = stream;
+      await video.play();
+      state.camReady = true;
+      notice.classList.remove("show");
+      applyZoom(state.zoom);
+      layoutFrameAndOverlay();
+      if (state.aiOn) scheduleAiLoop();
+    } catch (err) {
+      document.getElementById("noticeTitle").textContent = "카메라를 열지 못했어요";
+      document.getElementById("noticeDesc").textContent = "Safari 설정에서 카메라 권한을 허용했는지, HTTPS 주소인지 확인해 주세요.";
+      notice.classList.add("show");
+    }
+  }
+
+  // Exact mapping from raw video/image normalized coords [0..1] to active frame local coords
+  function normToFrame(nx, ny, sw, sh, isVideo) {
+    var vw = vf.clientWidth || 360;
+    var vh = vf.clientHeight || 480;
+    var fr = getActiveFrameRect();
+    var vx, vy;
+
+    if (isVideo) {
+      var cover = Math.max(vw / sw, vh / sh);
+      var dw = sw * cover;
+      var dh = sh * cover;
+      var dx = (vw - dw) / 2;
+      var dy = (vh - dh) / 2;
+      var px = dx + nx * dw;
+      var py = dy + ny * dh;
+      if (state.facing === "user") px = vw - px;
+      var cssScale = state.trackZoomSupported ? 1 : state.zoom;
+      vx = vw / 2 + (px - vw / 2) * cssScale;
+      vy = vh / 2 + (py - vh / 2) * cssScale;
+    } else {
+      var contain = Math.min(vw / sw, vh / sh);
+      var iw = sw * contain;
+      var ih = sh * contain;
+      var ix = (vw - iw) / 2;
+      var iy = (vh - ih) / 2;
+      vx = ix + nx * iw;
+      vy = iy + ny * ih;
+    }
+
+    var fx = vx - fr.left;
+    var fy = vy - fr.top;
+    return {
+      x: fx,
+      y: fy,
+      nx: fx / (fr.width || 1),
+      ny: fy / (fr.height || 1),
+      fw: fr.width,
+      fh: fr.height
+    };
+  }
+
+  // Lazy-load Google MediaPipe Tasks Vision only when AI is turned on
+  async function ensureMediaPipe(mode, runMode) {
+    if (!state.mpMod) {
+      aiStatus.textContent = "AI 불러오는 중…";
+      state.mpMod = await import(MP_BUNDLE_URL);
+      state.visionTasks = await state.mpMod.FilesetResolver.forVisionTasks(MP_WASM_URL);
+    }
+
+    if (mode === "face") {
+      if (!state.faceDetector) {
+        aiStatus.textContent = "얼굴 AI 로딩…";
+        try {
+          state.faceDetector = await state.mpMod.FaceDetector.createFromOptions(state.visionTasks, {
+            baseOptions: { modelAssetPath: FACE_MODEL_URL, delegate: "GPU" },
+            runningMode: runMode,
+            minDetectionConfidence: 0.45
+          });
+          state.aiDelegate = "GPU";
+        } catch (gpuErr) {
+          state.faceDetector = await state.mpMod.FaceDetector.createFromOptions(state.visionTasks, {
+            baseOptions: { modelAssetPath: FACE_MODEL_URL, delegate: "CPU" },
+            runningMode: runMode,
+            minDetectionConfidence: 0.45
+          });
+          state.aiDelegate = "CPU";
+        }
+        state.faceRunMode = runMode;
+      } else if (state.faceRunMode !== runMode) {
+        await state.faceDetector.setOptions({ runningMode: runMode });
+        state.faceRunMode = runMode;
+      }
+      aiStatus.textContent = "얼굴 · " + (state.aiDelegate || "AI");
+    } else {
+      if (!state.poseLandmarker) {
+        aiStatus.textContent = "전신 AI 로딩…";
+        try {
+          state.poseLandmarker = await state.mpMod.PoseLandmarker.createFromOptions(state.visionTasks, {
+            baseOptions: { modelAssetPath: POSE_MODEL_URL, delegate: "GPU" },
+            runningMode: runMode,
+            numPoses: 1,
+            minPoseDetectionConfidence: 0.45,
+            minTrackingConfidence: 0.45
+          });
+          state.aiDelegate = "GPU";
+        } catch (gpuErr) {
+          state.poseLandmarker = await state.mpMod.PoseLandmarker.createFromOptions(state.visionTasks, {
+            baseOptions: { modelAssetPath: POSE_MODEL_URL, delegate: "CPU" },
+            runningMode: runMode,
+            numPoses: 1,
+            minPoseDetectionConfidence: 0.45,
+            minTrackingConfidence: 0.45
+          });
+          state.aiDelegate = "CPU";
+        }
+        state.poseRunMode = runMode;
+      } else if (state.poseRunMode !== runMode) {
+        await state.poseLandmarker.setOptions({ runningMode: runMode });
+        state.poseRunMode = runMode;
+      }
+      aiStatus.textContent = "전신 · " + (state.aiDelegate || "AI");
+    }
+  }
+
+  function nearestPointDist(px, py, pts) {
+    var best = null;
+    for (var i = 0; i < pts.length; i++) {
+      var dx = pts[i][0] - px;
+      var dy = pts[i][1] - py;
+      var d = Math.sqrt(dx * dx + dy * dy);
+      if (!best || d < best.d) best = { tx: pts[i][0], ty: pts[i][1], dx: dx, dy: dy, d: d };
+    }
+    return best;
+  }
+
+  function buildCoachingAdvice(metrics) {
+    if (!metrics) {
+      return { msg: "사람이 화면에 안 보여요 (얼굴·전신을 비춰 주세요)", level: "idle", isOk: false };
+    }
+    if (state.levelOn && Math.abs(state.levelAngle) > 2.0) {
+      return {
+        msg: state.levelAngle > 0 ? "카메라를 왼쪽으로 살짝 돌려 수평 맞추기" : "카메라를 오른쪽으로 살짝 돌려 수평 맞추기",
+        level: "warn",
+        isOk: false
+      };
+    }
+
+    var g = state.guide;
+    if (g === "fullbody") {
+      if (metrics.hasBody) {
+        if (metrics.bottom > 0.96) return { msg: "발끝이 잘려요! 한 걸음 뒤로", level: "warn", isOk: false };
+        if (metrics.top < 0.08) return { msg: "머리 위가 좁아요! 카메라를 살짝 위로", level: "warn", isOk: false };
+        if (metrics.height < 0.46) return { msg: "인물이 조금 작아요! 한 걸음 가까이", level: "warn", isOk: false };
+        if (metrics.cx < 0.36) return { msg: "조금 오른쪽으로 이동 →", level: "warn", isOk: false };
+        if (metrics.cx > 0.64) return { msg: "← 조금 왼쪽으로 이동", level: "warn", isOk: false };
+        if (metrics.top > 0.25) return { msg: "머리 위 여백이 많아요 · 살짝 아래로", level: "warn", isOk: false };
+        return { msg: "전신 비율 딱 좋아! 지금 찰칵 ✨", level: "ok", isOk: true };
+      } else {
+        if (metrics.top < 0.10) return { msg: "머리 위가 좁아요! 살짝 위로 들기", level: "warn", isOk: false };
+        if (metrics.cx < 0.36) return { msg: "인물을 오른쪽으로 →", level: "warn", isOk: false };
+        if (metrics.cx > 0.64) return { msg: "← 인물을 왼쪽으로", level: "warn", isOk: false };
+        if (metrics.top > 0.36) return { msg: "머리 위치를 윗선 쪽으로 올려 주세요", level: "warn", isOk: false };
+        return { msg: "전신(AI)으로 바꾸면 발끝까지 재 줘요! 지금은 양호", level: "ok", isOk: true };
+      }
+    }
+
+    if (g === "horizon") {
+      if (Math.abs(metrics.cx - 0.5) > 0.075) {
+        return { msg: metrics.cx < 0.5 ? "중심 맞추게 오른쪽으로 →" : "← 중심 맞추게 왼쪽으로", level: "warn", isOk: false };
+      }
+      if (metrics.eyeY < 0.25) return { msg: "살짝 위로 올려 여백을 남겨 주세요", level: "warn", isOk: false };
+      if (metrics.eyeY > 0.62) return { msg: "살짝 아래로 내려 눈높이를 맞춰 주세요", level: "warn", isOk: false };
+      return { msg: "수평·중심 완벽! 지금 찰칵 ✨", level: "ok", isOk: true };
+    }
+
+    if (g === "food45") {
+      return { msg: "인물 대신 음식 45° 가이드로 맞춰 보세요", level: "idle", isOk: false };
+    }
+
+    if (g === "thirds" || g === "golden") {
+      var pts = g === "thirds"
+        ? [[1/3, 1/3], [2/3, 1/3], [1/3, 2/3], [2/3, 2/3]]
+        : [[0.382, 0.382], [0.618, 0.382], [0.382, 0.618], [0.618, 0.618]];
+      // Prefer top two intersection points for natural portrait headroom
+      var eyePts = [pts[0], pts[1]];
+      var n = nearestPointDist(metrics.cx, metrics.eyeY, eyePts);
+      if (n.d <= 0.085) {
+        return { msg: "구도 딱 좋아! 지금 찰칵 ✨", level: "ok", isOk: true, target: n };
+      }
+      if (Math.abs(n.dx) >= Math.abs(n.dy)) {
+        return {
+          msg: n.dx > 0 ? "카메라를 왼쪽으로 살짝 (인물을 오른쪽 →)" : "카메라를 오른쪽으로 살짝 (← 인물을 왼쪽)",
+          level: "warn",
+          isOk: false,
+          target: n
+        };
+      }
+      return {
+        msg: n.dy > 0 ? "카메라를 살짝 위로 (눈을 아래로 ↓)" : "카메라를 살짝 아래로 (눈을 위로 ↑)",
+        level: "warn",
+        isOk: false,
+        target: n
+      };
+    }
+
+    // diagonal / off
+    if (metrics.top < 0.05) return { msg: "머리 위 여백이 너무 좁아요!", level: "warn", isOk: false };
+    return { msg: "인물 잘 잡혔어요! 찍으셔도 좋아요 ✨", level: "ok", isOk: true };
+  }
+
+  function renderAiResult(res, sw, sh, isVideo) {
+    var fr = getActiveFrameRect();
+    clearAiCanvas();
+    if (!res) {
+      var emptyAdvice = buildCoachingAdvice(null);
+      setTip(emptyAdvice.msg, emptyAdvice.level, 0);
+      state.aiOkLast = false;
+      state.aiOkSinceMs = 0;
+      return;
+    }
+
+    var metrics = null;
+    var drawBox = null;
+    var drawPts = [];
+    var drawLinks = [];
+
+    if (res.kind === "face" && res.detections && res.detections.length > 0) {
+      // Pick largest face
+      var best = res.detections[0];
+      var bestArea = 0;
+      for (var i = 0; i < res.detections.length; i++) {
+        var bb = res.detections[i].boundingBox;
+        if (!bb) continue;
+        var a = bb.width * bb.height;
+        if (a > bestArea) { bestArea = a; best = res.detections[i]; }
+      }
+      var b = best.boundingBox;
+      if (b) {
+        var p1 = normToFrame(b.originX / sw, b.originY / sh, sw, sh, isVideo);
+        var p2 = normToFrame((b.originX + b.width) / sw, (b.originY + b.height) / sh, sw, sh, isVideo);
+        var xMin = Math.min(p1.x, p2.x), xMax = Math.max(p1.x, p2.x);
+        var yMin = Math.min(p1.y, p2.y), yMax = Math.max(p1.y, p2.y);
+        drawBox = { x: xMin, y: yMin, w: xMax - xMin, h: yMax - yMin };
+        var nxMin = xMin / fr.width, nxMax = xMax / fr.width;
+        var nyMin = yMin / fr.height, nyMax = yMax / fr.height;
+        metrics = {
+          hasBody: false,
+          cx: (nxMin + nxMax) / 2,
+          eyeY: nyMin + (nyMax - nyMin) * 0.36,
+          top: Math.max(0, nyMin - (nyMax - nyMin) * 0.25),
+          bottom: nyMax,
+          height: nyMax - nyMin
+        };
+      }
+    } else if (res.kind === "pose" && res.landmarks && res.landmarks.length > 0) {
+      var lm = res.landmarks[0];
+      var keyIds = [0, 2, 5, 11, 12, 23, 24, 25, 26, 27, 28, 31, 32];
+      var xs = [], ys = [];
+      var fp = [];
+      for (var k = 0; k < lm.length; k++) {
+        fp.push(normToFrame(lm[k].x, lm[k].y, sw, sh, isVideo));
+      }
+      for (var j = 0; j < keyIds.length; j++) {
+        var idx = keyIds[j];
+        if (lm[idx] && (lm[idx].visibility === undefined || lm[idx].visibility > 0.35)) {
+          xs.push(fp[idx].nx);
+          ys.push(fp[idx].ny);
+          drawPts.push(fp[idx]);
+        }
+      }
+      var bonePairs = [[11,12],[11,23],[12,24],[23,24],[23,25],[25,27],[24,26],[26,28],[11,13],[13,15],[12,14],[14,16]];
+      for (var bp = 0; bp < bonePairs.length; bp++) {
+        var a1 = bonePairs[bp][0], a2 = bonePairs[bp][1];
+        if (lm[a1] && lm[a2] && (lm[a1].visibility === undefined || lm[a1].visibility > 0.35) && (lm[a2].visibility === undefined || lm[a2].visibility > 0.35)) {
+          drawLinks.push([fp[a1], fp[a2]]);
+        }
+      }
+      if (xs.length >= 3) {
+        var minX = Math.min.apply(null, xs), maxX = Math.max.apply(null, xs);
+        var minY = Math.min.apply(null, ys), maxY = Math.max.apply(null, ys);
+        // Estimate head top above nose/eyes
+        var eyeY = (fp[2] && fp[5]) ? (fp[2].ny + fp[5].ny) / 2 : fp[0].ny;
+        var shoulderY = (fp[11] && fp[12]) ? (fp[11].ny + fp[12].ny) / 2 : (minY + (maxY - minY) * 0.18);
+        var headTopEst = Math.min(minY, eyeY - Math.max(0.03, (shoulderY - eyeY) * 0.95));
+        var hasFeet = (lm[27] && (lm[27].visibility || 0) > 0.35) || (lm[28] && (lm[28].visibility || 0) > 0.35) || (lm[31] && (lm[31].visibility || 0) > 0.35) || (lm[32] && (lm[32].visibility || 0) > 0.35);
+        metrics = {
+          hasBody: hasFeet,
+          cx: (minX + maxX) / 2,
+          eyeY: eyeY,
+          top: headTopEst,
+          bottom: maxY,
+          height: maxY - headTopEst
+        };
+        drawBox = {
+          x: minX * fr.width,
+          y: headTopEst * fr.height,
+          w: (maxX - minX) * fr.width,
+          h: (maxY - headTopEst) * fr.height
+        };
+      }
+    }
+
+    var advice = buildCoachingAdvice(metrics);
+    var col = advice.isOk ? "#4ADE80" : "#FACC15";
+
+    // Draw AI visual guides on overlay canvas
+    if (drawBox) {
+      aiCtx.save();
+      aiCtx.strokeStyle = col;
+      aiCtx.lineWidth = 2.5;
+      var rx = Math.min(12, drawBox.w * 0.15, drawBox.h * 0.15);
+      aiCtx.beginPath();
+      if (aiCtx.roundRect) {
+        aiCtx.roundRect(drawBox.x, drawBox.y, drawBox.w, drawBox.h, Math.max(4, rx));
+      } else {
+        aiCtx.rect(drawBox.x, drawBox.y, drawBox.w, drawBox.h);
+      }
+      aiCtx.stroke();
+
+      // Target arrow when slightly off on 3분할/황금비율
+      if (advice.target && !advice.isOk && metrics) {
+        var sx = metrics.cx * fr.width;
+        var sy = metrics.eyeY * fr.height;
+        var tx = advice.target.tx * fr.width;
+        var ty = advice.target.ty * fr.height;
+        aiCtx.strokeStyle = "rgba(250,204,21,0.9)";
+        aiCtx.lineWidth = 2;
+        aiCtx.setLineDash([5, 4]);
+        aiCtx.beginPath();
+        aiCtx.moveTo(sx, sy);
+        aiCtx.lineTo(tx, ty);
+        aiCtx.stroke();
+        aiCtx.setLineDash([]);
+        aiCtx.fillStyle = "#FACC15";
+        aiCtx.beginPath();
+        aiCtx.arc(tx, ty, 5.5, 0, Math.PI * 2);
+        aiCtx.fill();
+      }
+      aiCtx.restore();
+    }
+
+    if (drawLinks.length > 0) {
+      aiCtx.save();
+      aiCtx.strokeStyle = advice.isOk ? "rgba(74,222,128,0.85)" : "rgba(255,255,255,0.72)";
+      aiCtx.lineWidth = 2;
+      drawLinks.forEach(function (pair) {
+        aiCtx.beginPath();
+        aiCtx.moveTo(pair[0].x, pair[0].y);
+        aiCtx.lineTo(pair[1].x, pair[1].y);
+        aiCtx.stroke();
+      });
+      drawPts.forEach(function (pt) {
+        aiCtx.fillStyle = col;
+        aiCtx.beginPath();
+        aiCtx.arc(pt.x, pt.y, 3.2, 0, Math.PI * 2);
+        aiCtx.fill();
+      });
+      aiCtx.restore();
+    }
+
+    // Haptic feedback when entering "ok"
+    var now = performance.now();
+    if (advice.isOk && !state.aiOkLast && navigator.vibrate) {
+      navigator.vibrate(14);
+    }
+    state.aiOkLast = advice.isOk;
+
+    // Optional auto-shutter hold (1.2s steady)
+    var progress = 0;
+    var displayMsg = advice.msg;
+    if (state.aiAutoShot && isVideo && state.camReady && !state.counting && !document.getElementById("review").classList.contains("show")) {
+      if (advice.isOk && now >= state.autoCooldownUntilMs) {
+        if (!state.aiOkSinceMs) state.aiOkSinceMs = now;
+        var held = now - state.aiOkSinceMs;
+        var need = 1200;
+        progress = (held / need) * 100;
+        var leftSec = Math.max(0.1, (need - held) / 1000).toFixed(1);
+        displayMsg = "딱 좋아! " + leftSec + "초 뒤 자동 찰칵 ✨";
+        if (held >= need) {
+          state.aiOkSinceMs = 0;
+          state.autoCooldownUntilMs = now + 3200;
+          captureNow();
+        }
+      } else {
+        state.aiOkSinceMs = 0;
+      }
+    } else {
+      state.aiOkSinceMs = 0;
+    }
+
+    setTip(displayMsg, advice.level, progress);
+  }
+
+  async function runImageAiOnce() {
+    if (!state.aiOn || !state.loadedImg || state.aiLoading) return;
+    try {
+      state.aiLoading = true;
+      await ensureMediaPipe(state.aiMode, "IMAGE");
+      state.aiLoading = false;
+      var out;
+      if (state.aiMode === "face") {
+        var f = state.faceDetector.detect(state.loadedImg);
+        out = { kind: "face", detections: f.detections || [] };
+      } else {
+        var p = state.poseLandmarker.detect(state.loadedImg);
+        out = { kind: "pose", landmarks: p.landmarks || [] };
+      }
+      state.lastResult = out;
+      renderAiResult(out, state.loadedImg.naturalWidth, state.loadedImg.naturalHeight, false);
+    } catch (err) {
+      state.aiLoading = false;
+      aiStatus.textContent = "오류";
+      toast("AI 분석을 열지 못했어요 (네트워크/HTTPS 확인)");
+    }
+  }
+
+  function stopAiLoop() {
+    if (state.aiLoopId) {
+      cancelAnimationFrame(state.aiLoopId);
+      state.aiLoopId = 0;
+    }
+    state.aiOkSinceMs = 0;
+    state.aiOkLast = false;
+    clearAiCanvas();
+  }
+
+  async function aiTick() {
+    if (!state.aiOn) return;
+    state.aiLoopId = requestAnimationFrame(aiTick);
+
+    if (!state.camReady || video.readyState < 2 || state.aiLoading || state.aiBusy) return;
+    if (document.getElementById("review").classList.contains("show")) return;
+
+    var now = performance.now();
+    var minGap = state.aiMode === "pose" ? 160 : 120; // ~6-8 FPS for cool battery & smooth UI
+    if (now - state.lastInferMs < minGap) return;
+    if (video.currentTime === state.lastVideoTime) return;
+
+    state.lastVideoTime = video.currentTime;
+    state.lastInferMs = now;
+    var ts = Math.max(state.lastTsMs + 1, Math.round(now));
+    state.lastTsMs = ts;
+
+    state.aiBusy = true;
+    try {
+      var out;
+      if (state.aiMode === "face" && state.faceDetector && state.faceRunMode === "VIDEO") {
+        var f = state.faceDetector.detectForVideo(video, ts);
+        out = { kind: "face", detections: f.detections || [] };
+      } else if (state.aiMode === "pose" && state.poseLandmarker && state.poseRunMode === "VIDEO") {
+        var p = state.poseLandmarker.detectForVideo(video, ts);
+        out = { kind: "pose", landmarks: p.landmarks || [] };
+      }
+      if (out) {
+        state.lastResult = out;
+        renderAiResult(out, video.videoWidth, video.videoHeight, true);
+      }
+    } catch (err) {
+      // Keep camera usable even if one frame fails
+    } finally {
+      state.aiBusy = false;
+    }
+  }
+
+  async function scheduleAiLoop() {
+    if (!state.aiOn) return;
+    stopAiLoop();
+    if (state.loadedImg) {
+      await runImageAiOnce();
+      return;
+    }
+    if (!state.camReady) {
+      aiStatus.textContent = "카메라 대기";
+      setTip("AI 코칭은 HTTPS 카메라 또는 앨범 사진에서 작동해요", "idle", 0);
+      return;
+    }
+    try {
+      state.aiLoading = true;
+      await ensureMediaPipe(state.aiMode, "VIDEO");
+      state.aiLoading = false;
+      state.lastVideoTime = -1;
+      state.aiLoopId = requestAnimationFrame(aiTick);
+    } catch (err) {
+      state.aiLoading = false;
+      aiStatus.textContent = "오류";
+      toast("AI 모델을 받지 못했어요. 인터넷 연결을 확인해 주세요");
+    }
+  }
+
+  async function toggleAI() {
+    var btn = document.getElementById("btnAI");
+    if (state.aiOn) {
+      state.aiOn = false;
+      btn.textContent = "AI 끔";
+      btn.classList.remove("ai-on");
+      aiBar.classList.remove("show");
+      stopAiLoop();
+      resetDefaultTip();
+      return;
+    }
+    state.aiOn = true;
+    btn.textContent = "AI 켬";
+    btn.classList.add("ai-on");
+    aiBar.classList.add("show");
+    toast("AI 코칭을 켜고 있어요 (처음엔 몇 초 걸려요)");
+    await scheduleAiLoop();
+  }
+
+  function drawOverlayOnCanvas(ctx, w, h) {
+    if (state.guide === "off") return;
+    var stroke = currentColor().rgba;
+    var soft = stroke.replace(/0\.\d+\)$/, "0.45)");
+    var lw = Math.max(2, Math.round(Math.min(w, h) * 0.004));
+    ctx.save();
+    ctx.strokeStyle = stroke;
+    ctx.fillStyle = stroke;
+    ctx.lineWidth = lw;
+    if (state.guide === "thirds") {
+      ctx.beginPath();
+      ctx.moveTo(w / 3, 0); ctx.lineTo(w / 3, h);
+      ctx.moveTo((w * 2) / 3, 0); ctx.lineTo((w * 2) / 3, h);
+      ctx.moveTo(0, h / 3); ctx.lineTo(w, h / 3);
+      ctx.moveTo(0, (h * 2) / 3); ctx.lineTo(w, (h * 2) / 3);
+      ctx.stroke();
+      var r = Math.max(5, Math.min(w, h) * 0.012);
+      [[w / 3, h / 3], [(w * 2) / 3, h / 3], [w / 3, (h * 2) / 3], [(w * 2) / 3, (h * 2) / 3]].forEach(function (p) {
+        ctx.beginPath(); ctx.arc(p[0], p[1], r, 0, Math.PI * 2); ctx.fill();
+      });
+    } else if (state.guide === "fullbody") {
+      ctx.setLineDash([12, 8]);
+      ctx.beginPath(); ctx.moveTo(0, h * 0.14); ctx.lineTo(w, h * 0.14); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.beginPath(); ctx.moveTo(0, h * 0.92); ctx.lineTo(w, h * 0.92); ctx.stroke();
+      ctx.strokeStyle = soft;
+      ctx.strokeRect(w * 0.28, h * 0.14, w * 0.44, h * 0.78);
+    } else if (state.guide === "food45") {
+      ctx.beginPath(); ctx.ellipse(w / 2, h * 0.62, w * 0.30, h * 0.17, 0, 0, Math.PI * 2); ctx.stroke();
+      ctx.strokeStyle = soft;
+      ctx.beginPath(); ctx.arc(w * 0.28, h * 0.27, w * 0.10, 0, Math.PI * 2); ctx.stroke();
+    } else if (state.guide === "horizon") {
+      ctx.beginPath(); ctx.moveTo(0, h / 2); ctx.lineTo(w, h / 2); ctx.stroke();
+      ctx.setLineDash([10, 10]);
+      ctx.beginPath(); ctx.moveTo(w / 2, 0); ctx.lineTo(w / 2, h); ctx.stroke();
+      ctx.setLineDash([]);
+    } else if (state.guide === "diagonal") {
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(w, h); ctx.moveTo(w, 0); ctx.lineTo(0, h); ctx.stroke();
+    } else if (state.guide === "golden") {
+      ctx.beginPath();
+      ctx.moveTo(w * 0.382, 0); ctx.lineTo(w * 0.382, h);
+      ctx.moveTo(w * 0.618, 0); ctx.lineTo(w * 0.618, h);
+      ctx.moveTo(0, h * 0.382); ctx.lineTo(w, h * 0.382);
+      ctx.moveTo(0, h * 0.618); ctx.lineTo(w, h * 0.618);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function revokeReviewUrls() {
+    if (state.lastCleanUrl) URL.revokeObjectURL(state.lastCleanUrl);
+    if (state.lastBurnUrl) URL.revokeObjectURL(state.lastBurnUrl);
+    state.lastCleanUrl = null;
+    state.lastBurnUrl = null;
+  }
+
+  function captureNow() {
+    if (!state.camReady && !state.loadedImg) {
+      toast("카메라가 열려 있지 않아요");
+      return;
+    }
+    var flash = document.getElementById("flash");
+    flash.classList.add("on");
+    setTimeout(function () { flash.classList.remove("on"); }, 60);
+
+    var srcEl = state.camReady ? video : state.loadedImg;
+    var sw = state.camReady ? video.videoWidth : state.loadedImg.naturalWidth;
+    var sh = state.camReady ? video.videoHeight : state.loadedImg.naturalHeight;
+    if (!sw || !sh) return;
+
+    var z = (state.camReady && !state.trackZoomSupported) ? state.zoom : 1;
+    var zw = sw / z;
+    var zh = sh / z;
+    var zx = (sw - zw) / 2;
+    var zy = (sh - zh) / 2;
+
+    var rName = RATIOS[state.ratioIdx];
+    var cw = zw, ch = zh, cx = zx, cy = zy;
+    if (rName !== "full") {
+      var parts = rName.split(":");
+      var target = Number(parts[0]) / Number(parts[1]);
+      var cur = zw / zh;
+      if (cur > target) {
+        cw = zh * target;
+        cx = zx + (zw - cw) / 2;
+      } else {
+        ch = zw / target;
+        cy = zy + (zh - ch) / 2;
+      }
+    }
+
+    var outW = Math.round(cw);
+    var outH = Math.round(ch);
+
+    var clean = document.createElement("canvas");
+    clean.width = outW;
+    clean.height = outH;
+    var cctx = clean.getContext("2d");
+    cctx.filter = "brightness(" + (1 + state.exposure * 0.65).toFixed(2) + ")";
+    cctx.save();
+    if (state.camReady && state.facing === "user") {
+      cctx.translate(outW, 0);
+      cctx.scale(-1, 1);
+    }
+    cctx.drawImage(srcEl, cx, cy, cw, ch, 0, 0, outW, outH);
+    cctx.restore();
+
+    var burn = document.createElement("canvas");
+    burn.width = outW;
+    burn.height = outH;
+    var bctx = burn.getContext("2d");
+    bctx.drawImage(clean, 0, 0);
+    drawOverlayOnCanvas(bctx, outW, outH);
+
+    revokeReviewUrls();
+    state.burnLines = false;
+    document.getElementById("btnToggleBurn").textContent = "원본 저장 중 (눌러서 선 포함)";
+
+    clean.toBlob(function (cb) {
+      state.lastCleanBlob = cb;
+      state.lastCleanUrl = URL.createObjectURL(cb);
+      document.getElementById("reviewImg").src = state.lastCleanUrl;
+      document.getElementById("btnAlbum").innerHTML = '<img src="' + state.lastCleanUrl + '" alt="최근">';
+      burn.toBlob(function (bb) {
+        state.lastBurnBlob = bb;
+        state.lastBurnUrl = URL.createObjectURL(bb);
+        document.getElementById("review").classList.add("show");
+      }, "image/jpeg", 0.92);
+    }, "image/jpeg", 0.94);
+  }
+
+  function triggerShutter() {
+    if (state.counting) return;
+    var t = TIMERS[state.timerIdx];
+    if (t === 0) {
+      captureNow();
+      return;
+    }
+    state.counting = true;
+    var cd = document.getElementById("countdown");
+    var left = t;
+    cd.textContent = String(left);
+    cd.classList.add("show");
+    var iv = setInterval(function () {
+      left--;
+      if (left <= 0) {
+        clearInterval(iv);
+        cd.classList.remove("show");
+        state.counting = false;
+        captureNow();
+      } else {
+        cd.textContent = String(left);
+      }
+    }, 1000);
+  }
+
+  function handleOrientation(ev) {
+    if (!state.levelOn) return;
+    var angle = 0;
+    if (typeof ev.gamma === "number") {
+      angle = ev.gamma;
+      if (window.orientation === 90) angle = ev.beta || 0;
+      else if (window.orientation === -90) angle = -(ev.beta || 0);
+    }
+    if (angle > 45) angle = 45;
+    if (angle < -45) angle = -45;
+    state.levelAngle = angle;
+    var isOk = Math.abs(angle) <= 1.5;
+    var wrap = document.getElementById("levelWrap");
+    document.getElementById("levelLine").style.transform = "rotate(" + (-angle).toFixed(1) + "deg)";
+    document.getElementById("levelDeg").textContent = Math.abs(angle).toFixed(1) + "°";
+    wrap.classList.toggle("level-ok", isOk);
+    if (isOk && !state.levelOkLast && navigator.vibrate) {
+      navigator.vibrate(15);
+    }
+    state.levelOkLast = isOk;
+  }
+
+  async function toggleLevel() {
+    var btn = document.getElementById("btnLevel");
+    var wrap = document.getElementById("levelWrap");
+    if (state.levelOn) {
+      state.levelOn = false;
+      btn.classList.remove("active");
+      wrap.classList.remove("show");
+      window.removeEventListener("deviceorientation", handleOrientation);
+      return;
+    }
+    if (typeof DeviceOrientationEvent !== "undefined" && typeof DeviceOrientationEvent.requestPermission === "function") {
+      try {
+        var res = await DeviceOrientationEvent.requestPermission();
+        if (res !== "granted") {
+          toast("동작 센서 권한을 허용해 주세요");
+          return;
+        }
+      } catch (e) {
+        toast("수평계 권한을 열지 못했어요");
+        return;
+      }
+    }
+    state.levelOn = true;
+    btn.classList.add("active");
+    wrap.classList.add("show");
+    window.addEventListener("deviceorientation", handleOrientation);
+    toast("수평계를 켰어요");
+  }
+
+  async function saveCurrentPhoto() {
+    var blob = state.burnLines ? state.lastBurnBlob : state.lastCleanBlob;
+    var url = state.burnLines ? state.lastBurnUrl : state.lastCleanUrl;
+    if (!blob) return;
+    var fileName = "gudo-" + state.guide + (state.burnLines ? "-grid" : "") + ".jpg";
+    if (navigator.canShare) {
+      try {
+        var file = new File([blob], fileName, { type: "image/jpeg" });
+        if (navigator.canShare({ files: [file] })) {
+          await navigator.share({ files: [file], title: "구도 카메라 사진" });
+          toast("공유 시트에서 '이미지 저장'을 눌러 주세요");
+          return;
+        }
+      } catch (e) {
+        if (e && e.name === "AbortError") return;
+      }
+    }
+    var a = document.createElement("a");
+    a.href = url;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    toast("사진 저장을 시작했어요");
+  }
+
+  // Wire events
+  document.getElementById("guideStrip").addEventListener("click", function (ev) {
+    var chip = ev.target.closest("[data-guide]");
+    if (!chip) return;
+    state.guide = chip.getAttribute("data-guide");
+    renderGuideStrip();
+    layoutFrameAndOverlay();
+    if (state.aiOn && state.loadedImg && state.lastResult) {
+      renderAiResult(state.lastResult, state.loadedImg.naturalWidth, state.loadedImg.naturalHeight, false);
+    }
+  });
+
+  document.getElementById("zoomRow").addEventListener("click", function (ev) {
+    var b = ev.target.closest("[data-zoom]");
+    if (!b) return;
+    applyZoom(Number(b.getAttribute("data-zoom")));
+  });
+
+  document.getElementById("btnRatio").addEventListener("click", function () {
+    state.ratioIdx = (state.ratioIdx + 1) % RATIOS.length;
+    this.textContent = RATIO_LABEL[RATIOS[state.ratioIdx]];
+    layoutFrameAndOverlay();
+  });
+
+  document.getElementById("btnTimer").addEventListener("click", function () {
+    state.timerIdx = (state.timerIdx + 1) % TIMERS.length;
+    var t = TIMERS[state.timerIdx];
+    this.textContent = t === 0 ? "0초" : (t + "초");
+    this.classList.toggle("active", t > 0);
+  });
+
+  document.getElementById("btnColor").addEventListener("click", function () {
+    state.colorIdx = (state.colorIdx + 1) % COLORS.length;
+    document.getElementById("colorDot").style.background = currentColor().hex;
+    layoutFrameAndOverlay();
+  });
+
+  document.getElementById("btnExp").addEventListener("click", function () {
+    var row = document.getElementById("expRow");
+    var open = row.classList.toggle("show");
+    this.classList.toggle("active", open);
+  });
+
+  document.getElementById("expSlider").addEventListener("input", function () {
+    state.exposure = Number(this.value);
+    document.getElementById("expVal").textContent = (state.exposure >= 0 ? "+" : "") + state.exposure.toFixed(1);
+    applyVideoTransform();
+  });
+
+  document.getElementById("btnAI").addEventListener("click", toggleAI);
+
+  aiBar.addEventListener("click", async function (ev) {
+    var seg = ev.target.closest("[data-aimode]");
+    if (seg) {
+      var mode = seg.getAttribute("data-aimode");
+      if (state.aiMode === mode) return;
+      state.aiMode = mode;
+      aiBar.querySelectorAll("[data-aimode]").forEach(function (el) {
+        el.classList.toggle("active", el.getAttribute("data-aimode") === mode);
+      });
+      if (mode === "pose" && state.guide !== "fullbody") {
+        toast("전신 AI로 바꿨어요 · 발끝까지 비춰 주세요");
+      }
+      state.lastResult = null;
+      await scheduleAiLoop();
+      return;
+    }
+    if (ev.target.id === "btnAutoShot") {
+      state.aiAutoShot = !state.aiAutoShot;
+      ev.target.classList.toggle("auto-active", state.aiAutoShot);
+      state.aiOkSinceMs = 0;
+      toast(state.aiAutoShot ? "구도 맞으면 1.2초 뒤 자동 찰칵!" : "자동 찰칵을 껐어요");
+    }
+  });
+
+  document.getElementById("btnLevel").addEventListener("click", toggleLevel);
+  document.getElementById("btnShutter").addEventListener("click", triggerShutter);
+  document.getElementById("btnFlip").addEventListener("click", function () {
+    state.facing = state.facing === "environment" ? "user" : "environment";
+    startCamera();
+  });
+
+  document.getElementById("btnStartCam").addEventListener("click", startCamera);
+  document.getElementById("btnDemoMode").addEventListener("click", function () {
+    stopStream();
+    stopAiLoop();
+    state.demoMode = true;
+    demoScene.classList.add("show");
+    demoImg.classList.remove("show");
+    notice.classList.remove("show");
+    layoutFrameAndOverlay();
+    toast("예시 화면에서 구도선을 미리 봐요");
+  });
+
+  function openAlbum() {
+    document.getElementById("albumInput").click();
+  }
+  document.getElementById("btnAlbum").addEventListener("click", openAlbum);
+  document.getElementById("btnPickFallback").addEventListener("click", openAlbum);
+
+  document.getElementById("albumInput").addEventListener("change", function (ev) {
+    var file = ev.target.files && ev.target.files[0];
+    if (!file) return;
+    var reader = new FileReader();
+    reader.onload = function () {
+      var img = new Image();
+      img.onload = function () {
+        stopStream();
+        stopAiLoop();
+        state.loadedImg = img;
+        state.lastResult = null;
+        demoScene.classList.remove("show");
+        demoImg.src = reader.result;
+        demoImg.classList.add("show");
+        notice.classList.remove("show");
+        layoutFrameAndOverlay();
+        toast("앨범 사진을 올렸어요");
+        if (state.aiOn) runImageAiOnce();
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+    ev.target.value = "";
+  });
+
+  function closeReview() {
+    document.getElementById("review").classList.remove("show");
+    state.aiOkSinceMs = 0;
+  }
+  document.getElementById("btnRetake").addEventListener("click", closeReview);
+  document.getElementById("btnRetake2").addEventListener("click", closeReview);
+  document.getElementById("btnToggleBurn").addEventListener("click", function () {
+    state.burnLines = !state.burnLines;
+    this.textContent = state.burnLines ? "구도선 포함 저장 중 (눌러서 원본)" : "원본 저장 중 (눌러서 선 포함)";
+    document.getElementById("reviewImg").src = state.burnLines ? state.lastBurnUrl : state.lastCleanUrl;
+  });
+  document.getElementById("btnSavePhoto").addEventListener("click", saveCurrentPhoto);
+
+  window.addEventListener("resize", layoutFrameAndOverlay);
+
+  // Initial render
+  document.getElementById("btnRatio").textContent = RATIO_LABEL[RATIOS[state.ratioIdx]];
+  renderGuideStrip();
+  layoutFrameAndOverlay();
+  startCamera();
+})();
+</script>
+</body>
+</html>
