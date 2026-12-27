@@ -402,6 +402,8 @@
     overflow-x: auto;
     scrollbar-width: none;
     -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+    scroll-padding: 0 16px;
     padding: 0 2px;
   }
   .strip::-webkit-scrollbar { display: none; }
@@ -785,7 +787,7 @@
     <!-- Bottom overlay: coaching hint + zoom -->
     <div class="vf-bottom">
       <div id="tipBanner" class="tip-banner">
-        <span id="tipText">눈이나 핵심 사물을 4개 교차점에 맞춰 보세요</span>
+        <span id="tipText">1x~2x · 눈은 위쪽 가로선, 얼굴은 살짝 옆 교차점에 맞춰 보세요</span>
         <span id="tipProgress" class="tip-progress"></span>
       </div>
       <div class="zoom-row" id="zoomRow">
@@ -872,14 +874,17 @@
   var FACE_MODEL_URL = "https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite";
   var POSE_MODEL_URL = "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task";
 
+  // v5: situation chips. aiMode is the AI mode the chip links to when AI is on
+  // (undefined = leave the user's AI mode alone and only change the coaching text).
   var GUIDES = [
-    { id: "thirds", name: "3분할", tip: "눈이나 핵심 사물을 4개 교차점에 맞춰 보세요" },
-    { id: "fullbody", name: "전신 비율", tip: "발끝은 아래 굵은 선에, 머리 위는 14% 여백 남기기" },
-    { id: "food45", name: "음식 45°", tip: "메인 접시를 아래 타원에 두고 위쪽에 음료 여백 남기기" },
-    { id: "horizon", name: "수평·중심", tip: "수평선·탁자 끝을 선에 맞추고 기울기 0°로 맞추기" },
-    { id: "diagonal", name: "대각선", tip: "길·난간·젓가락이 모서리로 흘러가게 잡기" },
-    { id: "golden", name: "황금비율", tip: "안쪽 교차점에 주인공을 모아 차분하게 담기" },
-    { id: "off", name: "선 끄기", tip: "구도선 없이 깔끔하게 찍기" }
+    { id: "thirds", name: "인물(상반신)", aiMode: "face", tip: "1x~2x · 눈은 위쪽 가로선, 얼굴은 살짝 옆 교차점에 맞춰 보세요", toast: "인물(상반신) · 눈은 위쪽 가로선에 맞춰 보세요" },
+    { id: "fullbody", name: "전신", aiMode: "pose", tip: "1x · 배꼽 높이에서 발끝은 아래 굵은 선, 머리 위는 조금 남기기", toast: "전신 · 배꼽 높이에서 발끝까지 담아 보세요" },
+    { id: "family", name: "아이·가족", aiMode: "face", tip: "아이 눈높이로 낮추고, 머리는 위 선 근처·양옆 여백 비슷하게 잡기", toast: "아이·가족 · 아이 눈높이로 낮춰 보세요" },
+    { id: "horizon", name: "풍경·바다", tip: "1x~0.5x · 수평선·지평선을 기울기 0°에 맞추고 하늘 1/3 또는 2/3", toast: "풍경·바다 · 수평선을 반듯하게 맞춰 보세요" },
+    { id: "diagonal", name: "길·건물", tip: "1x · 길·난간·계단이 화면 모서리로 쭉 뻗어 들어가게 잡기", toast: "길·건물 · 길이 모서리로 뻗게 잡아 보세요" },
+    { id: "food45", name: "음식", tip: "45° 위에서 · 메인 접시는 아래 타원, 음료는 위쪽 여백에 두기", toast: "음식 · 45° 위에서 접시를 담아 보세요" },
+    { id: "golden", name: "카페·소품", tip: "2x 추천 · 컵·꽃·소품을 안쪽 교차점에 두고 배경은 깔끔하게", toast: "카페·소품 · 소품을 안쪽 교차점에 놓아 보세요" },
+    { id: "off", name: "선 끄기", tip: "구도선 없이 깔끔하게 찍기", toast: "구도선을 껐어요 · 깔끔하게 찍어 보세요" }
   ];
 
   var RATIOS = ["3:4", "4:3", "1:1", "9:16", "full"];
@@ -1073,8 +1078,12 @@
     tipProgress.style.width = progressPct ? Math.max(0, Math.min(100, progressPct)) + "%" : "0%";
   }
 
+  function guideInfo(id) {
+    return GUIDES.find(function (x) { return x.id === id; }) || GUIDES[0];
+  }
+
   function resetDefaultTip() {
-    var info = GUIDES.find(function (x) { return x.id === state.guide; }) || GUIDES[0];
+    var info = guideInfo(state.guide);
     setTip(info.tip, "idle", 0);
   }
 
@@ -1139,6 +1148,20 @@
       s += '<rect x="' + (w * 0.28) + '" y="' + head + '" width="' + (w * 0.44) + '" height="' + (feet - head) + '" rx="14" fill="none" stroke="' + soft + '" stroke-width="' + lw + '"/>';
       s += '<text x="12" y="' + (head - 6) + '" fill="' + stroke + '" font-size="12" font-weight="700">머리 위 여백</text>';
       s += '<text x="12" y="' + (feet - 7) + '" fill="' + stroke + '" font-size="12" font-weight="700">발끝 맞춤</text>';
+    } else if (state.guide === "family") {
+      // Kid / family: gentle eye-level band (1/3 ~ center ~ 2/3), 15% side margins, thin center line, headroom mark
+      var fTop = h / 3, fMid = h / 2, fBot = (h * 2) / 3;
+      var fL = w * 0.15, fR = w * 0.85;
+      var fHead = h * 0.10;
+      s += '<line x1="' + (w / 2) + '" y1="' + fHead + '" x2="' + (w / 2) + '" y2="' + h + '" stroke="' + soft + '" stroke-width="' + (lw * 0.7) + '"/>';
+      s += '<line x1="0" y1="' + fTop + '" x2="' + w + '" y2="' + fTop + '" stroke="' + soft + '" stroke-width="' + lw + '" stroke-dasharray="6 6"/>';
+      s += '<line x1="0" y1="' + fMid + '" x2="' + w + '" y2="' + fMid + '" stroke="' + stroke + '" stroke-width="' + (lw * 1.3) + '"/>';
+      s += '<line x1="0" y1="' + fBot + '" x2="' + w + '" y2="' + fBot + '" stroke="' + soft + '" stroke-width="' + lw + '" stroke-dasharray="6 6"/>';
+      s += '<line x1="' + fL + '" y1="0" x2="' + fL + '" y2="' + h + '" stroke="' + soft + '" stroke-width="' + lw + '" stroke-dasharray="5 7"/>';
+      s += '<line x1="' + fR + '" y1="0" x2="' + fR + '" y2="' + h + '" stroke="' + soft + '" stroke-width="' + lw + '" stroke-dasharray="5 7"/>';
+      s += '<line x1="' + (w * 0.32) + '" y1="' + fHead + '" x2="' + (w * 0.68) + '" y2="' + fHead + '" stroke="' + stroke + '" stroke-width="' + (lw * 1.2) + '"/>';
+      s += '<text x="' + (w / 2) + '" y="' + (fHead - 6) + '" text-anchor="middle" fill="' + stroke + '" font-size="11.5" font-weight="700">머리 위 여백</text>';
+      s += '<text x="' + (w / 2) + '" y="' + (fMid - 7) + '" text-anchor="middle" fill="' + stroke + '" font-size="11.5" font-weight="700">아이 눈높이</text>';
     } else if (state.guide === "food45") {
       s += '<line x1="0" y1="' + (h / 3) + '" x2="' + w + '" y2="' + (h / 3) + '" stroke="' + soft + '" stroke-width="' + lw + '" stroke-dasharray="6 6"/>';
       s += '<line x1="' + (w / 3) + '" y1="0" x2="' + (w / 3) + '" y2="' + h + '" stroke="' + soft + '" stroke-width="' + lw + '"/>';
@@ -1374,8 +1397,12 @@
   }
 
   function buildCoachingAdvice(metrics) {
+    var g = state.guide;
     if (!metrics) {
-      return { msg: "사람이 화면에 안 보여요 (얼굴·전신을 비춰 주세요)", level: "idle", isOk: false };
+      if (g === "family") return { msg: "아이 얼굴이 안 보여요 · 아이 눈높이로 낮춰 비춰 주세요", level: "idle", isOk: false };
+      if (g === "fullbody") return { msg: "사람이 화면에 안 보여요 (전신을 비춰 주세요)", level: "idle", isOk: false };
+      if (g === "thirds") return { msg: "사람이 화면에 안 보여요 (얼굴을 비춰 주세요)", level: "idle", isOk: false };
+      return { msg: guideInfo(g).tip, level: "idle", isOk: false };
     }
     if (state.levelOn && Math.abs(state.levelAngle) > 2.0) {
       return {
@@ -1385,7 +1412,6 @@
       };
     }
 
-    var g = state.guide;
     if (g === "fullbody") {
       if (metrics.hasBody) {
         if (metrics.bottom > 0.96) return { msg: "발끝이 잘려요! 한 걸음 뒤로", level: "warn", isOk: false };
@@ -1394,27 +1420,46 @@
         if (metrics.cx < 0.36) return { msg: "조금 오른쪽으로 이동 →", level: "warn", isOk: false };
         if (metrics.cx > 0.64) return { msg: "← 조금 왼쪽으로 이동", level: "warn", isOk: false };
         if (metrics.top > 0.25) return { msg: "머리 위 여백이 많아요 · 살짝 아래로", level: "warn", isOk: false };
-        return { msg: "전신 비율 딱 좋아! 지금 찰칵 ✨", level: "ok", isOk: true };
+        return { msg: "전신 구도 딱 좋아! 지금 찰칵 ✨", level: "ok", isOk: true };
       } else {
         if (metrics.top < 0.10) return { msg: "머리 위가 좁아요! 살짝 위로 들기", level: "warn", isOk: false };
         if (metrics.cx < 0.36) return { msg: "인물을 오른쪽으로 →", level: "warn", isOk: false };
         if (metrics.cx > 0.64) return { msg: "← 인물을 왼쪽으로", level: "warn", isOk: false };
         if (metrics.top > 0.36) return { msg: "머리 위치를 윗선 쪽으로 올려 주세요", level: "warn", isOk: false };
-        return { msg: "전신(AI)으로 바꾸면 발끝까지 재 줘요! 지금은 양호", level: "ok", isOk: true };
+        return { msg: "머리 위치 좋아요 · 발끝까지 보이면 더 정확해요", level: "ok", isOk: true };
       }
+    }
+
+    // Kid / family: face centered on the eye-level line with even left/right margins
+    if (g === "family") {
+      var famCenter = { tx: 0.5, ty: 0.5 };
+      if (metrics.kind === "face") {
+        if (metrics.height > 0.62) return { msg: "아이가 너무 가까워요! 조금 뒤로 물러나 주세요", level: "warn", isOk: false };
+        if (metrics.top < 0.08) return { msg: "머리 위가 좁아요! 카메라를 살짝 위로", level: "warn", isOk: false };
+        if (metrics.cx < 0.42) return { msg: "아이를 가운데로 → 오른쪽으로 옮겨 보세요", level: "warn", isOk: false, target: famCenter };
+        if (metrics.cx > 0.58) return { msg: "아이를 가운데로 ← 왼쪽으로 옮겨 보세요", level: "warn", isOk: false, target: famCenter };
+        if (metrics.eyeY < 0.40) return { msg: "아이 눈높이보다 높아요 · 카메라를 살짝 내려 주세요", level: "warn", isOk: false, target: famCenter };
+        if (metrics.eyeY > 0.60) return { msg: "아이 얼굴이 조금 아래예요 · 카메라를 살짝 올려 주세요", level: "warn", isOk: false, target: famCenter };
+        return { msg: "아이·가족 구도 딱 좋아! 지금 찰칵 ✨", level: "ok", isOk: true };
+      }
+      if (metrics.top < 0.08) return { msg: "머리 위가 좁아요! 살짝 위로 들기", level: "warn", isOk: false };
+      if (metrics.cx < 0.36) return { msg: "가운데로 맞추게 오른쪽으로 →", level: "warn", isOk: false, target: famCenter };
+      if (metrics.cx > 0.64) return { msg: "← 가운데로 맞추게 왼쪽으로", level: "warn", isOk: false, target: famCenter };
+      return { msg: "아이·가족 구도 좋아요! 지금 찰칵 ✨", level: "ok", isOk: true };
     }
 
     if (g === "horizon") {
-      if (Math.abs(metrics.cx - 0.5) > 0.075) {
-        return { msg: metrics.cx < 0.5 ? "중심 맞추게 오른쪽으로 →" : "← 중심 맞추게 왼쪽으로", level: "warn", isOk: false };
+      // Landscape / sea: keep the person clear of the horizon and leave sky room
+      if (metrics.kind === "face" && Math.abs(metrics.cx - 0.5) > 0.075) {
+        return { msg: metrics.cx < 0.5 ? "인물을 오른쪽으로 → 수평선이 잘 보이게" : "← 인물을 왼쪽으로 · 수평선이 잘 보이게", level: "warn", isOk: false };
       }
-      if (metrics.eyeY < 0.25) return { msg: "살짝 위로 올려 여백을 남겨 주세요", level: "warn", isOk: false };
-      if (metrics.eyeY > 0.62) return { msg: "살짝 아래로 내려 눈높이를 맞춰 주세요", level: "warn", isOk: false };
-      return { msg: "수평·중심 완벽! 지금 찰칵 ✨", level: "ok", isOk: true };
+      if (metrics.eyeY < 0.25) return { msg: "살짝 아래로 · 하늘 여백을 남겨 보세요", level: "warn", isOk: false };
+      if (metrics.eyeY > 0.62) return { msg: "살짝 위로 · 수평선을 화면 위쪽에 두고 찍어 보세요", level: "warn", isOk: false };
+      return { msg: "풍경·바다 구도 좋아요! 지금 찰칵 ✨", level: "ok", isOk: true };
     }
 
     if (g === "food45") {
-      return { msg: "인물 대신 음식 45° 가이드로 맞춰 보세요", level: "idle", isOk: false };
+      return { msg: "음식은 아래 타원에 접시, 위쪽 여백에 음료를 두고 45° 위에서 찍어 보세요", level: "idle", isOk: false };
     }
 
     if (g === "thirds" || g === "golden") {
@@ -1424,8 +1469,9 @@
       // Prefer top two intersection points for natural portrait headroom
       var eyePts = [pts[0], pts[1]];
       var n = nearestPointDist(metrics.cx, metrics.eyeY, eyePts);
+      var okMsg = g === "golden" ? "카페·소품 구도 딱 좋아! 지금 찰칵 ✨" : "인물 구도 딱 좋아! 지금 찰칵 ✨";
       if (n.d <= 0.085) {
-        return { msg: "구도 딱 좋아! 지금 찰칵 ✨", level: "ok", isOk: true, target: n };
+        return { msg: okMsg, level: "ok", isOk: true, target: n };
       }
       if (Math.abs(n.dx) >= Math.abs(n.dy)) {
         return {
@@ -1443,7 +1489,12 @@
       };
     }
 
-    // diagonal / off
+    if (g === "diagonal") {
+      if (metrics.top < 0.05) return { msg: "머리 위 여백이 너무 좁아요!", level: "warn", isOk: false };
+      return { msg: "길·건물 구도 좋아요! 지금 찰칵 ✨", level: "ok", isOk: true };
+    }
+
+    // off
     if (metrics.top < 0.05) return { msg: "머리 위 여백이 너무 좁아요!", level: "warn", isOk: false };
     return { msg: "인물 잘 잡혔어요! 찍으셔도 좋아요 ✨", level: "ok", isOk: true };
   }
@@ -1484,12 +1535,14 @@
         var nxMin = xMin / fr.width, nxMax = xMax / fr.width;
         var nyMin = yMin / fr.height, nyMax = yMax / fr.height;
         metrics = {
+          kind: "face",
           hasBody: false,
           cx: (nxMin + nxMax) / 2,
           eyeY: nyMin + (nyMax - nyMin) * 0.36,
           top: Math.max(0, nyMin - (nyMax - nyMin) * 0.25),
           bottom: nyMax,
-          height: nyMax - nyMin
+          height: nyMax - nyMin,
+          faceW: nxMax - nxMin
         };
       }
     } else if (res.kind === "pose" && res.landmarks && res.landmarks.length > 0) {
@@ -1524,6 +1577,7 @@
         var headTopEst = Math.min(minY, eyeY - Math.max(0.03, (shoulderY - eyeY) * 0.95));
         var hasFeet = (lm[27] && (lm[27].visibility || 0) > 0.35) || (lm[28] && (lm[28].visibility || 0) > 0.35) || (lm[31] && (lm[31].visibility || 0) > 0.35) || (lm[32] && (lm[32].visibility || 0) > 0.35);
         metrics = {
+          kind: "pose",
           hasBody: hasFeet,
           cx: (minX + maxX) / 2,
           eyeY: eyeY,
@@ -1557,7 +1611,7 @@
       }
       aiCtx.stroke();
 
-      // Target arrow when slightly off on 3분할/황금비율
+      // Target arrow when slightly off on the person / café item guide
       if (advice.target && !advice.isOk && metrics) {
         var sx = metrics.cx * fr.width;
         var sy = metrics.eyeY * fr.height;
@@ -1739,11 +1793,40 @@
       return;
     }
     state.aiOn = true;
+    var guideAi = guideInfo(state.guide).aiMode;
+    if (guideAi && state.aiMode !== guideAi) {
+      state.aiMode = guideAi;
+      setAiModeUI(guideAi);
+      state.lastResult = null;
+    }
     btn.textContent = "AI 켬";
     btn.classList.add("ai-on");
     aiBar.classList.add("show");
     toast("AI 코칭을 켜고 있어요 (처음엔 몇 초 걸려요)");
     await scheduleAiLoop();
+  }
+
+  function setAiModeUI(mode) {
+    aiBar.querySelectorAll("[data-aimode]").forEach(function (el) {
+      el.classList.toggle("active", el.getAttribute("data-aimode") === mode);
+    });
+  }
+
+  // v5: when a situation chip is picked while AI is on, link the matching face / pose mode.
+  // Same mode: nothing to reload. Scene-only chips (no aiMode) leave the user's AI as it is.
+  async function applyGuideAiMode(info) {
+    if (!state.aiOn || !info || !info.aiMode) return false;
+    if (state.aiMode === info.aiMode) return false;
+    state.aiMode = info.aiMode;
+    setAiModeUI(info.aiMode);
+    state.lastResult = null;
+    if (!state.loadedImg && !state.camReady) return true; // demo screen: standby mode for when the camera opens
+    if (state.loadedImg) {
+      await runImageAiOnce();
+    } else {
+      await scheduleAiLoop();
+    }
+    return true;
   }
 
   function drawOverlayOnCanvas(ctx, w, h) {
@@ -1773,6 +1856,23 @@
       ctx.beginPath(); ctx.moveTo(0, h * 0.92); ctx.lineTo(w, h * 0.92); ctx.stroke();
       ctx.strokeStyle = soft;
       ctx.strokeRect(w * 0.28, h * 0.14, w * 0.44, h * 0.78);
+    } else if (state.guide === "family") {
+      ctx.setLineDash([10, 10]);
+      ctx.beginPath();
+      ctx.moveTo(0, h / 3); ctx.lineTo(w, h / 3);
+      ctx.moveTo(0, (h * 2) / 3); ctx.lineTo(w, (h * 2) / 3);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.beginPath(); ctx.moveTo(0, h / 2); ctx.lineTo(w, h / 2); ctx.stroke();
+      ctx.setLineDash([9, 13]);
+      ctx.beginPath();
+      ctx.moveTo(w * 0.15, 0); ctx.lineTo(w * 0.15, h);
+      ctx.moveTo(w * 0.85, 0); ctx.lineTo(w * 0.85, h);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.strokeStyle = soft;
+      ctx.beginPath(); ctx.moveTo(w / 2, h * 0.10); ctx.lineTo(w / 2, h); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(w * 0.32, h * 0.10); ctx.lineTo(w * 0.68, h * 0.10); ctx.stroke();
     } else if (state.guide === "food45") {
       ctx.beginPath(); ctx.ellipse(w / 2, h * 0.62, w * 0.30, h * 0.17, 0, 0, Math.PI * 2); ctx.stroke();
       ctx.strokeStyle = soft;
@@ -2004,12 +2104,23 @@
   document.getElementById("guideStrip").addEventListener("click", function (ev) {
     var chip = ev.target.closest("[data-guide]");
     if (!chip) return;
-    state.guide = chip.getAttribute("data-guide");
+    var info = guideInfo(chip.getAttribute("data-guide"));
+    state.guide = info.id;
     renderGuideStrip();
+    resetDefaultTip();
     layoutFrameAndOverlay();
-    if (state.aiOn && state.loadedImg && state.lastResult) {
-      renderAiResult(state.lastResult, state.loadedImg.naturalWidth, state.loadedImg.naturalHeight, false);
+    try {
+      chip.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
+    } catch (e) {}
+    var aiSwitch = state.aiOn && !!info.aiMode && state.aiMode !== info.aiMode && (state.camReady || !!state.loadedImg);
+    if (info.toast) {
+      toast(aiSwitch ? info.toast + " · AI " + (info.aiMode === "pose" ? "전신" : "얼굴") + "으로 바꿨어요" : info.toast, aiSwitch ? 2000 : 1500);
     }
+    applyGuideAiMode(info).then(function () {
+      if (state.aiOn && state.loadedImg && state.lastResult) {
+        renderAiResult(state.lastResult, state.loadedImg.naturalWidth, state.loadedImg.naturalHeight, false);
+      }
+    });
   });
 
   document.getElementById("zoomRow").addEventListener("click", function (ev) {
@@ -2057,9 +2168,7 @@
       var mode = seg.getAttribute("data-aimode");
       if (state.aiMode === mode) return;
       state.aiMode = mode;
-      aiBar.querySelectorAll("[data-aimode]").forEach(function (el) {
-        el.classList.toggle("active", el.getAttribute("data-aimode") === mode);
-      });
+      setAiModeUI(mode);
       if (mode === "pose" && state.guide !== "fullbody") {
         toast("전신 AI로 바꿨어요 · 발끝까지 비춰 주세요");
       }
