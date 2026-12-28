@@ -4,10 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="구도 카메라">
 <meta name="theme-color" content="#000000">
 <title>구도 카메라 · AI 실시간 구도 가이드</title>
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
 <style>
   :root {
     --bg: #000000;
@@ -358,6 +362,57 @@
     transition: width 80ms linear;
   }
 
+  /* v6: short, cancellable auto-shutter countdown pill (1.2s lock-on) */
+  .autoshot-cancel {
+    display: none;
+    align-items: center;
+    gap: 8px;
+    height: 44px;
+    padding: 0 16px 0 8px;
+    border: 0;
+    border-radius: 999px;
+    background: rgba(11, 12, 15, 0.88);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    color: #fff;
+    font: inherit;
+    font-size: 13px;
+    font-weight: 700;
+    white-space: nowrap;
+    box-shadow: 0 0 0 1.5px rgba(250, 204, 21, 0.92), 0 6px 22px rgba(0, 0, 0, 0.45);
+    pointer-events: auto;
+    cursor: pointer;
+    touch-action: manipulation;
+    transition: transform 110ms ease-out;
+  }
+  .autoshot-cancel.show { display: inline-flex; }
+  .autoshot-cancel:active { transform: scale(0.96); }
+  .autoshot-cancel b {
+    color: #FACC15;
+    font-size: 15px;
+    font-variant-numeric: tabular-nums;
+  }
+  .autoshot-ring {
+    width: 28px;
+    height: 28px;
+    flex: 0 0 auto;
+    transform: rotate(-90deg);
+  }
+  .autoshot-ring .ring-bg {
+    fill: none;
+    stroke: rgba(255, 255, 255, 0.2);
+    stroke-width: 4;
+  }
+  .autoshot-ring .ring-fg {
+    fill: none;
+    stroke: #FACC15;
+    stroke-width: 4;
+    stroke-linecap: round;
+    stroke-dasharray: 94.25;
+    stroke-dashoffset: 94.25;
+    transition: stroke-dashoffset 120ms linear;
+  }
+
   .zoom-row {
     display: flex;
     gap: 6px;
@@ -429,11 +484,13 @@
     color: var(--chip-active-text);
   }
 
-  /* Auto-save toggle (on by default) */
+  /* Auto-save + auto-shutter toggles */
   .autosave-row {
     display: flex;
     align-items: center;
     justify-content: center;
+    gap: 8px;
+    flex-wrap: wrap;
     padding: 0 2px;
   }
   .autosave-btn {
@@ -784,8 +841,15 @@
       <span class="ai-status" id="aiStatus">준비 중</span>
     </div>
 
-    <!-- Bottom overlay: coaching hint + zoom -->
+    <!-- Bottom overlay: auto-shutter cancel + coaching hint + zoom -->
     <div class="vf-bottom">
+      <button type="button" class="autoshot-cancel" id="autoShotCancel" aria-label="자동 찰칵 취소">
+        <svg class="autoshot-ring" viewBox="0 0 36 36" aria-hidden="true">
+          <circle class="ring-bg" cx="18" cy="18" r="15"></circle>
+          <circle class="ring-fg" id="autoShotRing" cx="18" cy="18" r="15"></circle>
+        </svg>
+        <span>딱 좋아! <b id="autoShotSec">0.8</b>초 뒤 찰칵 · 탭하면 취소</span>
+      </button>
       <div id="tipBanner" class="tip-banner">
         <span id="tipText">1x~2x · 눈은 위쪽 가로선, 얼굴은 살짝 옆 교차점에 맞춰 보세요</span>
         <span id="tipProgress" class="tip-progress"></span>
@@ -821,6 +885,10 @@
     <div class="autosave-row">
       <button type="button" class="autosave-btn" id="btnAutoSave" role="switch" aria-checked="false" aria-label="파일 자동 저장">
         <span>파일 자동 저장</span>
+        <span class="autosave-switch" aria-hidden="true"></span>
+      </button>
+      <button type="button" class="autosave-btn" id="btnAutoShutter" role="switch" aria-checked="false" aria-label="자동 찰칵">
+        <span id="autoShutterText">자동 찰칵 OFF</span>
         <span class="autosave-switch" aria-hidden="true"></span>
       </button>
     </div>
@@ -874,6 +942,19 @@
   var FACE_MODEL_URL = "https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite";
   var POSE_MODEL_URL = "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task";
 
+  // v6: ask for the phone's highest native camera resolution first, then step down safely.
+  // `ideal` never throws, and a device that rejects a size (OverconstrainedError) drops to the next tier.
+  var VIDEO_RES_TIERS = [
+    { width: { ideal: 4032 }, height: { ideal: 3024 } }, // main sensor size, 4:3 (~12MP)
+    { width: { ideal: 3840 }, height: { ideal: 2160 } }, // 4K
+    { width: { ideal: 1920 }, height: { ideal: 1440 } }, // full HD 4:3
+    { width: { ideal: 1280 }, height: { ideal: 960 } },  // v5 size
+    null                                                 // no size preference at all
+  ];
+  var AUTO_SHUTTER_KEY = "gudo_auto_shutter_v6";
+  var AUTO_SHOT_HOLD_MS = 1200; // short lock-on before auto shutter (cancellable)
+  var AUTO_SHOT_RING_LEN = 94.25; // 2πr of the 36×36 countdown ring (r = 15)
+
   // v5: situation chips. aiMode is the AI mode the chip links to when AI is on
   // (undefined = leave the user's AI mode alone and only change the coaching text).
   var GUIDES = [
@@ -907,6 +988,11 @@
     stream: null,
     trackZoomSupported: false,
     camReady: false,
+    camStarting: false,
+    camGen: 0,
+    camDenied: false,
+    camResolution: "",
+    resumeTimer: 0,
     demoMode: false,
     loadedImg: null,
     levelOn: false,
@@ -923,6 +1009,7 @@
     aiOn: false,
     aiMode: "face", // "face" | "pose"
     aiAutoShot: false,
+    autoShotCanceled: false,
     aiLoading: false,
     aiBusy: false,
     aiDelegate: "",
@@ -971,6 +1058,14 @@
     else state.autoSave = false;
   } catch (e) {
     // Private mode / storage blocked: keep default (OFF)
+  }
+
+  // v6: auto-shutter preference is remembered (default OFF, same as v5).
+  try {
+    var savedAutoShutter = localStorage.getItem(AUTO_SHUTTER_KEY);
+    if (savedAutoShutter === "1") state.aiAutoShot = true;
+  } catch (e) {
+    // storage blocked: keep default (OFF)
   }
 
   function toast(msg, ms) {
@@ -1043,6 +1138,67 @@
     if (!btn) return;
     btn.classList.toggle("active", !!state.autoSave);
     btn.setAttribute("aria-checked", state.autoSave ? "true" : "false");
+  }
+
+  function applyAutoShutterUI() {
+    var btn = document.getElementById("btnAutoShot");
+    var rowBtn = document.getElementById("btnAutoShutter");
+    var txt = document.getElementById("autoShutterText");
+    if (btn) {
+      btn.classList.toggle("auto-active", !!state.aiAutoShot);
+      btn.setAttribute("aria-pressed", state.aiAutoShot ? "true" : "false");
+    }
+    if (rowBtn) {
+      rowBtn.classList.toggle("active", !!state.aiAutoShot);
+      rowBtn.setAttribute("aria-checked", state.aiAutoShot ? "true" : "false");
+    }
+    if (txt) txt.textContent = state.aiAutoShot ? "자동 찰칵 ON" : "자동 찰칵 OFF";
+  }
+
+  function showAutoShotCountdown(progress, secLeft) {
+    var box = document.getElementById("autoShotCancel");
+    var ring = document.getElementById("autoShotRing");
+    var sec = document.getElementById("autoShotSec");
+    if (!box || !ring || !sec) return;
+    var p = Math.max(0, Math.min(1, progress));
+    box.classList.add("show");
+    ring.style.strokeDashoffset = (AUTO_SHOT_RING_LEN * (1 - p)).toFixed(2);
+    sec.textContent = Math.max(0, secLeft).toFixed(1);
+  }
+
+  function hideAutoShotCountdown() {
+    var box = document.getElementById("autoShotCancel");
+    if (box) box.classList.remove("show");
+  }
+
+  // Tapping the countdown pill cancels the shot at once; it re-arms when the composition changes.
+  function cancelAutoShotFromTap() {
+    if (!state.aiAutoShot || !state.aiOkSinceMs) return;
+    state.autoShotCanceled = true;
+    state.aiOkSinceMs = 0;
+    hideAutoShotCountdown();
+    toast("자동 찰칵을 취소했어요 · 구도가 바뀌면 다시 준비할게요", 1700);
+  }
+
+  async function toggleAutoShutter() {
+    state.aiAutoShot = !state.aiAutoShot;
+    state.aiOkSinceMs = 0;
+    state.autoShotCanceled = false;
+    hideAutoShotCountdown();
+    try { localStorage.setItem(AUTO_SHUTTER_KEY, state.aiAutoShot ? "1" : "0"); } catch (e) {}
+    applyAutoShutterUI();
+    if (!state.aiAutoShot) {
+      toast("자동 찰칵을 껐어요");
+      return;
+    }
+    if (!state.aiOn) {
+      await toggleAI();
+    }
+    if (aiStatus.textContent === "오류") {
+      toast("자동 찰칵은 켜 뒀어요 · AI를 불러오지 못했어요 (인터넷 확인)", 2600);
+    } else {
+      toast("자동 찰칵 켬 · 구도가 맞으면 1.2초 뒤 찰칵, 탭하면 취소!", 2400);
+    }
   }
 
   function currentColor() {
@@ -1200,12 +1356,48 @@
     if (!state.aiOn) resetDefaultTip();
   }
 
+  // Shared by the live preview and the saved photo so the two brightness values match exactly.
+  function currentBrightnessFactor() {
+    return Number((1 + state.exposure * 0.65).toFixed(2));
+  }
+
+  // v6: iOS Safari ignores canvas ctx.filter, so saved photos get brightness per pixel.
+  // A 256-entry lookup table keeps a 12MP pass fast; only RGB is touched (alpha untouched).
+  function buildBrightnessLut(factor) {
+    var lut = new Uint8Array(256);
+    for (var i = 0; i < 256; i++) {
+      var v = Math.round(i * factor);
+      lut[i] = v < 0 ? 0 : (v > 255 ? 255 : v);
+    }
+    return lut;
+  }
+
+  function applyBrightnessToCanvas(canvas, factor) {
+    if (!canvas || Math.abs(factor - 1) < 0.005) return false;
+    var ctx = canvas.getContext("2d");
+    var w = canvas.width, h = canvas.height;
+    if (!ctx || !w || !h) return false;
+    try {
+      var img = ctx.getImageData(0, 0, w, h);
+      var d = img.data;
+      var lut = buildBrightnessLut(factor);
+      for (var i = 0, len = d.length; i < len; i += 4) {
+        d[i] = lut[d[i]];
+        d[i + 1] = lut[d[i + 1]];
+        d[i + 2] = lut[d[i + 2]];
+      }
+      ctx.putImageData(img, 0, 0);
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
   function applyVideoTransform() {
     var mirror = state.facing === "user" ? -1 : 1;
     var scale = state.trackZoomSupported ? 1 : state.zoom;
     video.style.transform = "scale(" + (mirror * scale) + ", " + scale + ")";
-    var b = 1 + state.exposure * 0.65;
-    video.style.filter = "brightness(" + b.toFixed(2) + ")";
+    video.style.filter = "brightness(" + currentBrightnessFactor().toFixed(2) + ")";
     demoImg.style.filter = video.style.filter;
   }
 
@@ -1237,47 +1429,150 @@
       state.stream.getTracks().forEach(function (t) { t.stop(); });
       state.stream = null;
     }
+    try { video.srcObject = null; } catch (e) {}
     state.camReady = false;
     state.trackZoomSupported = false;
     state.lastVideoTime = -1;
   }
 
-  async function startCamera() {
+  function isConstraintFallbackError(err) {
+    if (!err) return false;
+    return err.name === "OverconstrainedError" ||
+      err.name === "ConstraintNotSatisfiedError" ||
+      err.name === "NotSupportedError" ||
+      err.name === "TypeError";
+  }
+
+  // v6: request the highest native sensor size first; step down only when the device rejects
+  // the constraint. Permission / busy / no-camera errors stop right away. Always audio: false.
+  async function openCameraStream(facing) {
+    var lastErr = null;
+    for (var i = 0; i < VIDEO_RES_TIERS.length; i++) {
+      var tier = VIDEO_RES_TIERS[i];
+      var videoConstraints = { facingMode: { ideal: facing } };
+      if (tier) {
+        videoConstraints.width = tier.width;
+        videoConstraints.height = tier.height;
+      }
+      try {
+        return await navigator.mediaDevices.getUserMedia({ audio: false, video: videoConstraints });
+      } catch (err) {
+        lastErr = err;
+        if (!isConstraintFallbackError(err)) throw err;
+      }
+    }
+    throw lastErr || new Error("camera constraints failed");
+  }
+
+  function showCameraNotice(kind) {
+    var titleEl = document.getElementById("noticeTitle");
+    var descEl = document.getElementById("noticeDesc");
+    if (kind === "nosupport") {
+      titleEl.textContent = "HTTPS 주소에서 열어 주세요";
+      descEl.innerHTML = "아이폰 Safari에서 실시간 카메라와 AI 코칭을 쓰려면 <strong>HTTPS 주소</strong>에서 열어야 해요. 지금은 예시 화면이나 앨범 사진으로 미리 써 볼 수 있어요.";
+    } else if (kind === "NotAllowedError" || kind === "SecurityError" || kind === "PermissionDeniedError") {
+      titleEl.textContent = "카메라 권한이 꺼져 있어요";
+      descEl.textContent = "아이폰 설정 > Safari > 카메라에서 허용으로 바꾼 뒤 아래 '카메라 다시 켜기'를 눌러 주세요.";
+    } else if (kind === "NotFoundError" || kind === "DevicesNotFoundError") {
+      titleEl.textContent = "카메라를 찾지 못했어요";
+      descEl.textContent = "아래 '카메라 다시 켜기'를 눌러 다시 시도하거나 앨범 사진으로 미리 써 볼 수 있어요.";
+    } else {
+      titleEl.textContent = "카메라를 열지 못했어요";
+      descEl.textContent = "다른 앱이 카메라를 쓰고 있거나 잠시 문제가 생겼어요. '카메라 다시 켜기'를 눌러 주세요. 그래도 안 되면 앱을 껐다 켜 보세요.";
+    }
+    notice.classList.add("show");
+  }
+
+  function attachTrackEnded(stream, gen) {
+    stream.getVideoTracks().forEach(function (t) {
+      t.addEventListener("ended", function () {
+        if (state.stream !== stream || gen !== state.camGen) return;
+        state.camReady = false;
+        clearAiCanvas();
+        if (!document.hidden && !state.demoMode && !state.loadedImg) {
+          scheduleCameraResume("track-ended", 350);
+        }
+      });
+    });
+  }
+
+  function scheduleCameraResume(reason, delayMs) {
+    if (state.resumeTimer) clearTimeout(state.resumeTimer);
+    state.resumeTimer = setTimeout(function () {
+      state.resumeTimer = 0;
+      state.aiOkSinceMs = 0; // do not count the time spent away toward the 1.2s hold
+      resumeCameraIfNeeded(reason);
+    }, typeof delayMs === "number" ? delayMs : 250);
+  }
+
+  // v6: after lock screen / app switch, iOS stops the stream without telling the page.
+  // Restart only when the camera was really dead, keeping facing, zoom, ratio, exposure and scene.
+  async function resumeCameraIfNeeded(reason) {
+    if (document.hidden) return;
+    if (state.demoMode || state.loadedImg) return;
+    if (state.camStarting) return;
+    if (state.camDenied) return;
+    if (notice.classList.contains("show")) return;
+    var track = null;
+    if (state.stream && state.stream.getVideoTracks) {
+      var tracks = state.stream.getVideoTracks();
+      track = tracks && tracks[0] ? tracks[0] : null;
+    }
+    var live = !!(track && track.readyState === "live");
+    var playing = !video.paused && video.readyState >= 2 && !!video.srcObject && video.videoWidth > 0;
+    if (live && playing) return;
+    await startCamera({ resume: true, reason: reason });
+  }
+
+  async function startCamera(opts) {
+    opts = opts || {};
+    var resuming = !!opts.resume;
+    var myGen = ++state.camGen;
+    state.camStarting = true;
+    state.aiOkSinceMs = 0;
+    hideAutoShotCountdown();
     stopStream();
-    state.demoMode = false;
-    state.loadedImg = null;
-    state.lastResult = null;
-    clearAiCanvas();
-    demoScene.classList.remove("show");
-    demoImg.classList.remove("show");
+    if (!resuming) {
+      state.demoMode = false;
+      state.loadedImg = null;
+      state.lastResult = null;
+      clearAiCanvas();
+      demoScene.classList.remove("show");
+      demoImg.classList.remove("show");
+    }
 
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      document.getElementById("noticeTitle").textContent = "HTTPS 주소에서 열어 주세요";
-      document.getElementById("noticeDesc").innerHTML = "아이폰 Safari에서 실시간 카메라와 AI 코칭을 쓰려면 <strong>HTTPS 주소</strong>에서 열어야 해요. 지금은 예시 화면이나 앨범 사진으로 미리 써 볼 수 있어요.";
-      notice.classList.add("show");
+      state.camStarting = false;
+      showCameraNotice("nosupport");
       return;
     }
     try {
-      var stream = await navigator.mediaDevices.getUserMedia({
-        audio: false,
-        video: {
-          facingMode: { ideal: state.facing },
-          width: { ideal: 1280 },
-          height: { ideal: 960 }
-        }
-      });
+      var stream = await openCameraStream(state.facing);
+      if (myGen !== state.camGen) {
+        stream.getTracks().forEach(function (t) { t.stop(); });
+        return;
+      }
       state.stream = stream;
+      attachTrackEnded(stream, myGen);
       video.srcObject = stream;
-      await video.play();
+      try { await video.play(); } catch (playErr) {}
+      if (myGen !== state.camGen) return;
       state.camReady = true;
+      state.camStarting = false;
+      state.camDenied = false;
       notice.classList.remove("show");
-      applyZoom(state.zoom);
+      var track = stream.getVideoTracks()[0];
+      var settings = track && track.getSettings ? track.getSettings() : null;
+      if (settings && settings.width && settings.height) state.camResolution = settings.width + "×" + settings.height;
+      await applyZoom(state.zoom);
       layoutFrameAndOverlay();
       if (state.aiOn) scheduleAiLoop();
     } catch (err) {
-      document.getElementById("noticeTitle").textContent = "카메라를 열지 못했어요";
-      document.getElementById("noticeDesc").textContent = "Safari 설정에서 카메라 권한을 허용했는지, HTTPS 주소인지 확인해 주세요.";
-      notice.classList.add("show");
+      if (myGen !== state.camGen) return;
+      state.camStarting = false;
+      state.camReady = false;
+      state.camDenied = !!(err && (err.name === "NotAllowedError" || err.name === "SecurityError" || err.name === "PermissionDeniedError"));
+      showCameraNotice(err && err.name);
     }
   }
 
@@ -1659,30 +1954,45 @@
     }
     state.aiOkLast = advice.isOk;
 
-    // Optional auto-shutter hold (1.2s steady)
-    var progress = 0;
-    var displayMsg = advice.msg;
-    if (state.aiAutoShot && isVideo && state.camReady && !state.counting && !document.getElementById("review").classList.contains("show")) {
-      if (advice.isOk && now >= state.autoCooldownUntilMs) {
+    // Optional auto-shutter hold (1.2s steady). v6: cancellable countdown pill + saved ON/OFF.
+    var auto = updateAutoShot(advice.isOk, isVideo, now);
+    var progress = auto.progress;
+    var displayMsg = auto.msg || advice.msg;
+
+    setTip(displayMsg, advice.level, progress);
+  }
+
+  // v6: short 1.2s lock-on before auto shutter. While it counts down, a pill with a progress ring
+  // appears; tapping it cancels at once. It re-arms only after the composition changes.
+  function updateAutoShot(adviceIsOk, isVideo, now) {
+    var out = { progress: 0, msg: "" };
+    var reviewOpen = document.getElementById("review").classList.contains("show");
+    if (state.aiAutoShot && isVideo && state.camReady && !state.counting && !reviewOpen) {
+      if (adviceIsOk && now >= state.autoCooldownUntilMs && !state.autoShotCanceled) {
         if (!state.aiOkSinceMs) state.aiOkSinceMs = now;
         var held = now - state.aiOkSinceMs;
-        var need = 1200;
-        progress = (held / need) * 100;
-        var leftSec = Math.max(0.1, (need - held) / 1000).toFixed(1);
-        displayMsg = "딱 좋아! " + leftSec + "초 뒤 자동 찰칵 ✨";
+        var need = AUTO_SHOT_HOLD_MS;
+        out.progress = (held / need) * 100;
+        var leftSec = Math.max(0.1, (need - held) / 1000);
         if (held >= need) {
           state.aiOkSinceMs = 0;
           state.autoCooldownUntilMs = now + 3200;
+          hideAutoShotCountdown();
           captureNow();
+          return out;
         }
-      } else {
-        state.aiOkSinceMs = 0;
+        out.msg = "딱 좋아! " + leftSec.toFixed(1) + "초 뒤 자동 찰칵 ✨";
+        showAutoShotCountdown(held / need, leftSec);
+        return out;
       }
-    } else {
       state.aiOkSinceMs = 0;
+      if (!adviceIsOk) state.autoShotCanceled = false;
+      hideAutoShotCountdown();
+      return out;
     }
-
-    setTip(displayMsg, advice.level, progress);
+    state.aiOkSinceMs = 0;
+    hideAutoShotCountdown();
+    return out;
   }
 
   async function runImageAiOnce() {
@@ -1715,6 +2025,7 @@
     }
     state.aiOkSinceMs = 0;
     state.aiOkLast = false;
+    hideAutoShotCountdown();
     clearAiCanvas();
   }
 
@@ -1789,6 +2100,7 @@
       btn.classList.remove("ai-on");
       aiBar.classList.remove("show");
       stopAiLoop();
+      hideAutoShotCountdown();
       resetDefaultTip();
       return;
     }
@@ -1940,18 +2252,40 @@
     var outW = Math.round(cw);
     var outH = Math.round(ch);
 
+    // v6: capture at the stream's native pixel size (videoWidth × videoHeight), only cropping
+    // to the chosen ratio — never downscaling. Mirror only the front camera.
+    // (EXIF orientation of album <img> is already applied by the browser: naturalWidth/Height are upright.)
+    hideAutoShotCountdown();
     var clean = document.createElement("canvas");
     clean.width = outW;
     clean.height = outH;
     var cctx = clean.getContext("2d");
-    cctx.filter = "brightness(" + (1 + state.exposure * 0.65).toFixed(2) + ")";
+    var mirrorCam = state.camReady && state.facing === "user";
     cctx.save();
-    if (state.camReady && state.facing === "user") {
+    if (mirrorCam) {
       cctx.translate(outW, 0);
       cctx.scale(-1, 1);
     }
     cctx.drawImage(srcEl, cx, cy, cw, ch, 0, 0, outW, outH);
     cctx.restore();
+
+    // v6: iOS Safari ignores ctx.filter -> brighten the saved pixels directly so the photo
+    // matches the live CSS brightness preview. ctx.filter stays only as a last-resort fallback.
+    var brightFactor = currentBrightnessFactor();
+    if (Math.abs(brightFactor - 1) >= 0.005) {
+      var brightened = applyBrightnessToCanvas(clean, brightFactor);
+      if (!brightened && "filter" in cctx) {
+        cctx.save();
+        cctx.clearRect(0, 0, outW, outH);
+        if (mirrorCam) {
+          cctx.translate(outW, 0);
+          cctx.scale(-1, 1);
+        }
+        cctx.filter = "brightness(" + brightFactor.toFixed(2) + ")";
+        cctx.drawImage(srcEl, cx, cy, cw, ch, 0, 0, outW, outH);
+        cctx.restore();
+      }
+    }
 
     var burn = document.createElement("canvas");
     burn.width = outW;
@@ -2177,12 +2511,12 @@
       return;
     }
     if (ev.target.id === "btnAutoShot") {
-      state.aiAutoShot = !state.aiAutoShot;
-      ev.target.classList.toggle("auto-active", state.aiAutoShot);
-      state.aiOkSinceMs = 0;
-      toast(state.aiAutoShot ? "구도 맞으면 1.2초 뒤 자동 찰칵!" : "자동 찰칵을 껐어요");
+      await toggleAutoShutter();
     }
   });
+
+  document.getElementById("btnAutoShutter").addEventListener("click", toggleAutoShutter);
+  document.getElementById("autoShotCancel").addEventListener("click", cancelAutoShotFromTap);
 
   document.getElementById("btnLevel").addEventListener("click", toggleLevel);
   document.getElementById("btnShutter").addEventListener("click", triggerShutter);
@@ -2216,6 +2550,8 @@
     reader.onload = function () {
       var img = new Image();
       img.onload = function () {
+        // EXIF orientation: Safari 13.4+ / Chrome use image-orientation: from-image, so
+        // naturalWidth/Height (used for AI detection and ratio cropping) are already upright.
         stopStream();
         stopAiLoop();
         state.loadedImg = img;
@@ -2237,6 +2573,7 @@
   function closeReview() {
     document.getElementById("review").classList.remove("show");
     state.aiOkSinceMs = 0;
+    hideAutoShotCountdown();
   }
   document.getElementById("btnRetake").addEventListener("click", closeReview);
   document.getElementById("btnRetake2").addEventListener("click", closeReview);
@@ -2256,12 +2593,39 @@
 
   window.addEventListener("resize", layoutFrameAndOverlay);
 
+  // v6: bring the camera back after app switching / lock screen / tab restore.
+  document.addEventListener("visibilitychange", function () {
+    if (document.hidden) {
+      state.aiOkSinceMs = 0;
+      hideAutoShotCountdown();
+      return;
+    }
+    scheduleCameraResume("visibility", 250);
+  });
+  window.addEventListener("pageshow", function () {
+    scheduleCameraResume("pageshow", 300);
+  });
+
+  // v6: PWA offline shell — manifest.json + service worker (relative path for GitHub Pages /gudo-cam/).
+  if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1")) {
+    window.addEventListener("load", function () {
+      navigator.serviceWorker.register("./sw.js").catch(function () {});
+    });
+  }
+
   // Initial render
   document.getElementById("btnRatio").textContent = RATIO_LABEL[RATIOS[state.ratioIdx]];
   applyAutoSaveUI();
+  applyAutoShutterUI();
   renderGuideStrip();
   layoutFrameAndOverlay();
   startCamera();
+  // If auto-shutter was left ON, restore its AI coaching too.
+  if (state.aiAutoShot && !state.aiOn) {
+    setTimeout(function () {
+      if (!state.aiOn) toggleAI();
+    }, 800);
+  }
 })();
 </script>
 </body>
